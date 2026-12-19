@@ -1,0 +1,177 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum FeeSource {
+  PERPS_BUILDER
+  SWAP
+  CREDIT
+  FIXED_CREDIT
+  OTC
+}
+
+enum OtcStatus {
+  OPEN
+  FILLED
+  CANCELLED
+  EXPIRED
+}
+
+model IndexerCursor {
+  id              String   @id @default(cuid())
+  chainId         Int
+  contractAddress String
+  lastBlock       BigInt
+  lastBlockHash   String
+  updatedAt       DateTime @updatedAt
+
+  @@unique([chainId, contractAddress])
+}
+
+model ProtocolEvent {
+  id          String   @id @default(cuid())
+  chainId     Int
+  txHash      String
+  logIndex    Int
+  blockNumber BigInt
+  blockTime   DateTime
+  contract    String
+  eventName   String
+  payloadJson Json
+
+  @@unique([chainId, txHash, logIndex])
+  @@index([contract, eventName, blockNumber])
+}
+
+model OtcDeal {
+  dealId           Decimal   @id @db.Decimal(78, 0)
+  maker            String
+  allowedTaker     String?
+  sellToken        String
+  buyToken         String
+  totalSellRaw     Decimal   @db.Decimal(78, 0)
+  remainingSellRaw Decimal   @db.Decimal(78, 0)
+  minFillRaw       Decimal   @db.Decimal(78, 0)
+  totalBuyRaw      Decimal   @db.Decimal(78, 0)
+  cliffSeconds     Int
+  vestingSeconds   Int
+  expiry           DateTime
+  status           OtcStatus @default(OPEN)
+  createdTxHash    String
+  createdAt        DateTime
+
+  vestings OtcVestingPosition[]
+
+  @@index([status, sellToken, buyToken])
+  @@index([maker])
+}
+
+model OtcVestingPosition {
+  vestingId  Decimal  @id @db.Decimal(78, 0)
+  dealId     Decimal  @db.Decimal(78, 0)
+  taker      String
+  sellToken  String
+  totalRaw   Decimal  @db.Decimal(78, 0)
+  claimedRaw Decimal  @db.Decimal(78, 0)
+  startTime  DateTime
+  cliffEnd   DateTime
+  endTime    DateTime
+
+  deal OtcDeal @relation(fields: [dealId], references: [dealId])
+
+  @@index([taker])
+}
+
+model RevenueEvent {
+  id           String    @id @default(cuid())
+  txHash       String
+  logIndex     Int
+  blockTime    DateTime
+  source       FeeSource
+  token        String
+  amountRaw    Decimal   @db.Decimal(78, 0)
+  usdgEquivRaw Decimal   @db.Decimal(78, 0)
+
+  @@unique([txHash, logIndex])
+  @@index([source, blockTime])
+}
+
+model BurnExecution {
+  id                 String   @id @default(cuid())
+  txHash             String   @unique
+  blockTime          DateTime
+  caller             String
+  usdgSpentRaw       Decimal  @db.Decimal(78, 0)
+  orryBurnedRaw      Decimal  @db.Decimal(78, 0)
+  bountyUsdgRaw      Decimal  @db.Decimal(78, 0)
+  totalOrryBurnedRaw Decimal  @db.Decimal(78, 0)
+
+  @@index([blockTime])
+}
+
+model ReferralCode {
+  code                 String   @id
+  ownerAddress         String   @unique
+  tier                 Int      @default(1)
+  totalReferredVolUsdg Decimal  @default(0) @db.Decimal(78, 0)
+  createdAt            DateTime @default(now())
+
+  bindings ReferralBinding[]
+}
+
+model ReferralBinding {
+  userAddress String   @id
+  code        String
+  signature   String
+  boundAt     DateTime @default(now())
+
+  referralCode ReferralCode @relation(fields: [code], references: [code])
+}
+
+model PointsEpoch {
+  epochId            Int       @id
+  startTime          DateTime
+  endTime            DateTime
+  merkleRoot         String?
+  totalOrryAllocated Decimal   @db.Decimal(78, 0)
+  publishedAt        DateTime?
+
+  entries UserEpochPoints[]
+}
+
+model UserEpochPoints {
+  epochId         Int
+  userAddress     String
+  perpsPts        Decimal @default(0) @db.Decimal(36, 6)
+  swapPts         Decimal @default(0) @db.Decimal(36, 6)
+  creditPts       Decimal @default(0) @db.Decimal(36, 6)
+  otcPts          Decimal @default(0) @db.Decimal(36, 6)
+  referralPts     Decimal @default(0) @db.Decimal(36, 6)
+  totalPts        Decimal @default(0) @db.Decimal(36, 6)
+  orryRewardRaw   Decimal @default(0) @db.Decimal(78, 0)
+  merkleProofJson Json?
+
+  epoch PointsEpoch @relation(fields: [epochId], references: [epochId])
+
+  @@id([epochId, userAddress])
+  @@index([userAddress])
+}
+
+model LeaderboardEntry {
+  timeframe      String
+  userAddress    String
+  volumeUsd      Decimal  @db.Decimal(36, 6)
+  realizedPnlUsd Decimal  @db.Decimal(36, 6)
+  roiPct         Decimal  @db.Decimal(18, 6)
+  points         Decimal  @db.Decimal(36, 6)
+  updatedAt      DateTime @updatedAt
+
+  @@id([timeframe, userAddress])
+  @@index([timeframe, realizedPnlUsd])
+  @@index([timeframe, volumeUsd])
+}
