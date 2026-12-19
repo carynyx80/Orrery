@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Instrument_Serif, Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import type { ReactNode } from "react";
 import { BRAND } from "@/config/brand";
@@ -13,9 +13,19 @@ export const metadata: Metadata = {
   title: { default: `${BRAND.name} — ${BRAND.tagline}`, template: `%s · ${BRAND.name}` },
   description: BRAND.description,
   metadataBase: new URL(BRAND.url),
+  applicationName: BRAND.name,
+  openGraph: { title: BRAND.name, description: BRAND.description, siteName: BRAND.name, type: "website" },
 };
 
-const themeScript = `try{var t=localStorage.getItem("orrery_theme");document.documentElement.dataset.theme=t==="light"?"light":"dark"}catch(e){document.documentElement.dataset.theme="dark"}`;
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#090a0c" },
+    { media: "(prefers-color-scheme: light)", color: "#f6f4ef" },
+  ],
+};
+
+// Zero-flash theme + intro cover: runs before first paint. The intro cover auto-fades via CSS as a safety net.
+const themeScript = `(function(){var d=document.documentElement;try{var t=localStorage.getItem("orrery_theme");d.dataset.theme=t==="light"?"light":"dark";if(localStorage.getItem("orrery_intro_seen")!=="1")d.dataset.intro="pending"}catch(e){d.dataset.theme="dark"}})()`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
