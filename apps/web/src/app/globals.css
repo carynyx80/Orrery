@@ -1,0 +1,25 @@
+@import "tailwindcss";
+@import "../styles/theme.css";
+
+@theme inline {
+  --color-bg: var(--orrery-bg);
+  --color-surface: var(--orrery-surface);
+  --color-surface-2: var(--orrery-surface-2);
+  --color-border: var(--orrery-border);
+  --color-fg: var(--orrery-fg);
+  --color-muted: var(--orrery-fg-muted);
+  --color-accent: var(--orrery-accent);
+  --color-accent-fg: var(--orrery-accent-fg);
+  --color-accent-2: var(--orrery-accent-2);
+  --color-positive: var(--orrery-positive);
+  --color-negative: var(--orrery-negative);
+  --color-warning: var(--orrery-warning);
+  --font-display: var(--font-instrument-serif), Georgia, serif;
+  --font-sans: var(--font-jakarta), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+}
+
+html, body { background: var(--orrery-bg); color: var(--orrery-fg); }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+.font-mono-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--orrery-accent); outline-offset: 2px; box-shadow: 0 0 0 4px var(--orrery-ring); }

@@ -1,0 +1,35 @@
+/* Swap the palette by editing --orrery-bg, --orrery-surface and --orrery-accent. */
+:root,
+[data-theme="dark"] {
+  --orrery-bg: #090a0c;
+  --orrery-surface: #111318;
+  --orrery-surface-2: #181c23;
+  --orrery-border: #242934;
+  --orrery-fg: #f4f1ea;
+  --orrery-fg-muted: #939aa8;
+  --orrery-accent: #d48a47; /* Swap here for final brand accent */
+  --orrery-accent-fg: #090a0c;
+  --orrery-accent-2: #58b4ff;
+  --orrery-positive: #36c78a;
+  --orrery-negative: #e55353;
+  --orrery-warning: #e5a93c;
+  --orrery-ring: rgba(212, 138, 71, 0.35);
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --orrery-bg: #f6f4ef;
+  --orrery-surface: #ffffff;
+  --orrery-surface-2: #ece8df;
+  --orrery-border: #dcd6ca;
+  --orrery-fg: #121418;
+  --orrery-fg-muted: #5d6472;
+  --orrery-accent: #b86b27; /* Swap here for light-mode accent */
+  --orrery-accent-fg: #ffffff;
+  --orrery-accent-2: #1f6fd6;
+  --orrery-positive: #138a5b;
+  --orrery-negative: #c83737;
+  --orrery-warning: #b87b14;
+  --orrery-ring: rgba(184, 107, 39, 0.28);
+  color-scheme: light;
+}
