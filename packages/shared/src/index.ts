@@ -7,3 +7,4 @@ export * from "./uniswap.js";
 export * from "./denylist.js";
 export * from "./params.js";
 export * from "./deployments.js";
+export * from "./abis/index.js";
