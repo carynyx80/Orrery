@@ -253,6 +253,19 @@ export const feeBurnRouterAbi = [
   },
   {
     "type": "function",
+    "name": "buybackAdapter",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract IOrryBuybackAdapter"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "callerBountyBps",
     "inputs": [],
     "outputs": [
@@ -844,6 +857,19 @@ export const feeBurnRouterAbi = [
   },
   {
     "type": "function",
+    "name": "setBuybackAdapter",
+    "inputs": [
+      {
+        "name": "adapter_",
+        "type": "address",
+        "internalType": "contract IOrryBuybackAdapter"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "setConversionCap",
     "inputs": [
       {
@@ -1086,6 +1112,19 @@ export const feeBurnRouterAbi = [
         "name": "hooks",
         "type": "address",
         "indexed": false,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "BurnEnabledViaAdapter",
+    "inputs": [
+      {
+        "name": "adapter",
+        "type": "address",
+        "indexed": true,
         "internalType": "address"
       }
     ],
@@ -1453,6 +1492,22 @@ export const feeBurnRouterAbi = [
       }
     ],
     "anonymous": false
+  },
+  {
+    "type": "error",
+    "name": "AdapterPulledWrongAmount",
+    "inputs": [
+      {
+        "name": "pulled",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "expected",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
   },
   {
     "type": "error",

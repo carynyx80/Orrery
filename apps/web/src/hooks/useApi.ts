@@ -22,6 +22,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public readonly status: number,
+    /** Machine-readable error code from the API envelope (`{ ok: false, error: { code, message } }`), when present. */
+    public readonly code?: string,
   ) {
     super(message);
   }
@@ -41,8 +43,12 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     throw new ApiError(`Unexpected response from ${path} (${res.status}).`, res.status);
   }
   if (!res.ok) {
-    const msg = (body as { error?: { message?: string } | string } | undefined)?.error;
-    throw new ApiError(typeof msg === "string" ? msg : (msg?.message ?? `Request failed (${res.status}).`), res.status);
+    const msg = (body as { error?: { message?: string; code?: string } | string } | undefined)?.error;
+    throw new ApiError(
+      typeof msg === "string" ? msg : (msg?.message ?? `Request failed (${res.status}).`),
+      res.status,
+      typeof msg === "object" && typeof msg?.code === "string" ? msg.code : undefined,
+    );
   }
   // Accept both raw payloads and { data } envelopes.
   if (body && typeof body === "object" && "data" in (body as Record<string, unknown>) && Object.keys(body as object).length <= 3) {

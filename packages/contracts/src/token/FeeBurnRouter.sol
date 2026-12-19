@@ -12,6 +12,7 @@ import {PoolKey} from "v4-core/types/PoolKey.sol";
 import {IFeeBurnRouter} from "../interfaces/IFeeBurnRouter.sol";
 import {IOrreryPriceOracle} from "../interfaces/IOrreryPriceOracle.sol";
 import {IOrryPriceReference} from "../interfaces/IOrryPriceReference.sol";
+import {IOrryBuybackAdapter} from "../interfaces/IOrryBuybackAdapter.sol";
 import {V4SwapExecutor} from "../trading/V4SwapExecutor.sol";
 
 interface IBurnableToken {
@@ -55,6 +56,8 @@ contract FeeBurnRouter is IFeeBurnRouter, V4SwapExecutor, Ownable, ReentrancyGua
     address public orry;
     IOrreryPriceOracle public priceOracle;
     IOrryPriceReference public orryPriceReference;
+    /// @notice When set, buybacks route USDG -> $ORRY through this adapter instead of the default v4 USDG/$ORRY pool.
+    IOrryBuybackAdapter public buybackAdapter;
 
     bool public burnEnabled;
     uint256 public minBurnThresholdUsdg;
@@ -106,6 +109,8 @@ contract FeeBurnRouter is IFeeBurnRouter, V4SwapExecutor, Ownable, ReentrancyGua
     event OrryPriceReferenceSet(address indexed priceReference);
     event BurnEnabled(uint24 fee, int24 tickSpacing, address hooks);
     event BurnDisabledByOwner();
+    event BurnEnabledViaAdapter(address indexed adapter);
+    error AdapterPulledWrongAmount(uint256 pulled, uint256 expected);
     event BurnParametersUpdated(
         uint256 minBurnThresholdUsdg,
         uint256 minBurnCooldown,
@@ -242,8 +247,13 @@ contract FeeBurnRouter is IFeeBurnRouter, V4SwapExecutor, Ownable, ReentrancyGua
         if (bountyUsdg > 0) IERC20(usdg).safeTransfer(msg.sender, bountyUsdg);
 
         address orry_ = orry;
-        SwapStep[] memory steps = _burnSteps(orry_);
-        orryBurned = _swapExactInput(usdg, usdgToSwap, orry_, steps);
+        IOrryBuybackAdapter adapter = buybackAdapter;
+        if (address(adapter) != address(0)) {
+            orryBurned = _buyViaAdapter(adapter, usdgToSwap, orry_);
+        } else {
+            SwapStep[] memory steps = _burnSteps(orry_);
+            orryBurned = _swapExactInput(usdg, usdgToSwap, orry_, steps);
+        }
         if (orryBurned < requiredOrry) revert InsufficientOrryOut(orryBurned, requiredOrry);
 
         IBurnableToken(orry_).burn(orryBurned);
@@ -341,6 +351,20 @@ contract FeeBurnRouter is IFeeBurnRouter, V4SwapExecutor, Ownable, ReentrancyGua
         emit BurnEnabled(fee, tickSpacing, hooks);
     }
 
+    /// @notice Enables buyback-and-burn through an adapter (for $ORRY that trades outside a USDG/$ORRY v4 pool).
+    ///         Pass address(0) to clear the adapter and fall back to the default pool set by `enableBurn`.
+    function setBuybackAdapter(IOrryBuybackAdapter adapter_) external onlyOwner {
+        if (orry == address(0)) revert OrryNotSet();
+        buybackAdapter = adapter_;
+        if (address(adapter_) != address(0)) {
+            burnEnabled = true;
+        } else {
+            (, bool exists) = getDefaultPool(usdg, orry);
+            burnEnabled = exists && burnEnabled;
+        }
+        emit BurnEnabledViaAdapter(address(adapter_));
+    }
+
     function disableBurn() external onlyOwner {
         burnEnabled = false;
         emit BurnDisabledByOwner();
@@ -400,6 +424,21 @@ contract FeeBurnRouter is IFeeBurnRouter, V4SwapExecutor, Ownable, ReentrancyGua
     // ------------------------------------------------------------------
     // Internal
     // ------------------------------------------------------------------
+
+    function _buyViaAdapter(IOrryBuybackAdapter adapter, uint256 usdgIn, address orry_)
+        internal
+        returns (uint256 orryOut)
+    {
+        IERC20 usdgToken = IERC20(usdg);
+        uint256 usdgBefore = usdgToken.balanceOf(address(this));
+        uint256 orryBefore = IERC20(orry_).balanceOf(address(this));
+        usdgToken.forceApprove(address(adapter), usdgIn);
+        adapter.buyOrry(usdgIn);
+        usdgToken.forceApprove(address(adapter), 0);
+        uint256 pulled = usdgBefore - usdgToken.balanceOf(address(this));
+        if (pulled != usdgIn) revert AdapterPulledWrongAmount(pulled, usdgIn);
+        orryOut = IERC20(orry_).balanceOf(address(this)) - orryBefore;
+    }
 
     function _burnSteps(address orry_) internal view returns (SwapStep[] memory steps) {
         (PoolKey memory key, bool exists) = getDefaultPool(usdg, orry_);

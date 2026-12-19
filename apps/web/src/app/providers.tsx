@@ -5,6 +5,7 @@ import { RainbowKitProvider, darkTheme, lightTheme } from "@rainbow-me/rainbowki
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { WagmiProvider } from "wagmi";
 import { useState, type ReactNode } from "react";
+import { ReferralPrompt } from "@/components/referral/ReferralPrompt";
 import { wagmiConfig } from "@/config/wagmi";
 import { useTheme } from "@/hooks/useTheme";
 
@@ -19,6 +20,7 @@ export function Providers({ children }: { children: ReactNode }) {
       <QueryClientProvider client={queryClient}>
         <RainbowKitProvider theme={theme === "light" ? rkLight : rkDark}>
           {children}
+          <ReferralPrompt />
         </RainbowKitProvider>
       </QueryClientProvider>
     </WagmiProvider>

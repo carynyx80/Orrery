@@ -15,6 +15,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(BRAND.url),
   applicationName: BRAND.name,
   openGraph: { title: BRAND.name, description: BRAND.description, siteName: BRAND.name, type: "website" },
+  twitter: { card: "summary_large_image", title: BRAND.name, description: BRAND.description },
 };
 
 export const viewport: Viewport = {

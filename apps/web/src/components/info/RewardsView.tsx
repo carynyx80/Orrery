@@ -58,7 +58,7 @@ export function RewardsView() {
       </PageHeader>
 
       <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
-        <ReferralCard existing={user.data?.referral.code ?? undefined} onCreated={user.refetch} />
+        <ReferralCard existing={user.data?.referral.code ?? undefined} boundTo={user.data?.referral.boundToCode ?? null} onCreated={user.refetch} />
 
         <Card title="Referral tiers">
           <ol className="space-y-2">
@@ -223,7 +223,7 @@ function ClaimRewards({ distributor, claimable, onClaimed }: { distributor: `0x$
   );
 }
 
-function ReferralCard({ existing, onCreated }: { existing?: string; onCreated: () => void }) {
+function ReferralCard({ existing, boundTo, onCreated }: { existing?: string; boundTo: string | null; onCreated: () => void }) {
   const { address, isConnected } = useAccount();
   const { signMessageAsync } = useSignMessage();
   const [code, setCode] = useState("");
@@ -234,7 +234,7 @@ function ReferralCard({ existing, onCreated }: { existing?: string; onCreated: (
   const configured = apiConfigured;
 
   const active = created ?? existing;
-  const link = active ? `https://${BRAND.domain}/?ref=${active}` : null;
+  const link = active ? `${BRAND.url}/?ref=${active}` : null;
   const valid = REFERRAL_CODE_RE.test(normalizeReferralCode(code));
 
   async function submit() {
@@ -280,6 +280,7 @@ function ReferralCard({ existing, onCreated }: { existing?: string; onCreated: (
             </button>
           </div>
           <p className="text-xs text-muted">Wallets that bind your code earn you a share of their fees as a rebate, according to your tier.</p>
+          {boundTo && <ReferredBy code={boundTo} />}
         </div>
       ) : (
         <form
@@ -326,8 +327,17 @@ function ReferralCard({ existing, onCreated }: { existing?: string; onCreated: (
               {error}
             </p>
           )}
+          {boundTo && <ReferredBy code={boundTo} />}
         </form>
       )}
     </Card>
+  );
+}
+
+function ReferredBy({ code }: { code: string }) {
+  return (
+    <p className="text-xs text-muted">
+      This wallet is referred by <span className="font-mono-num text-fg">{code}</span>.
+    </p>
   );
 }

@@ -122,3 +122,36 @@ test.describe("marketing pages", () => {
     });
   }
 });
+
+test.describe("referral capture", () => {
+  test("?ref=CODE is stored upper-cased, first touch wins, invalid codes are ignored", async ({ page }) => {
+    await skipIntro(page);
+    await page.goto("/?ref=x!");
+    await expect(page.locator("main").first()).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => localStorage.getItem("orrery_ref_code"))).toBeNull();
+
+    await page.goto("/swap?ref=moon42");
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("orrery_ref_code"))).toBe("MOON42");
+    expect(new URL(page.url()).searchParams.get("ref")).toBe("moon42");
+
+    await page.goto("/?ref=OTHER7");
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => localStorage.getItem("orrery_ref_code"))).toBe("MOON42");
+  });
+});
+
+test.describe("metadata routes", () => {
+  test("robots.txt, sitemap.xml and the OG image are served", async ({ request }) => {
+    const robots = await request.get("/robots.txt");
+    expect(robots.ok()).toBe(true);
+    expect(await robots.text()).toContain("Sitemap: https://www.orrery.fit/sitemap.xml");
+    const sitemap = await request.get("/sitemap.xml");
+    expect(sitemap.ok()).toBe(true);
+    const xml = await sitemap.text();
+    for (const p of ["/how-it-works", "/perps", "/docs/trust"]) expect(xml).toContain(`https://www.orrery.fit${p}<`);
+    const og = await request.get("/opengraph-image");
+    expect(og.ok()).toBe(true);
+    expect(og.headers()["content-type"]).toContain("image/png");
+  });
+});

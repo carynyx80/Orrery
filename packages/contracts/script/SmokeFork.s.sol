@@ -60,14 +60,22 @@ contract SmokeFork is DeployBase, StdCheats {
         fbr = FeeBurnRouter(vm.parseJsonAddress(json, ".contracts.FeeBurnRouter"));
         router = OrrerySwapRouter(vm.parseJsonAddress(json, ".contracts.OrrerySwapRouter"));
         otc = OrreryOTC(vm.parseJsonAddress(json, ".contracts.OrreryOTC"));
-        orry = OrreryToken(vm.parseJsonAddress(json, ".contracts.OrreryToken"));
-        locker = OrreryLpLocker(vm.parseJsonAddress(json, ".contracts.OrreryLpLocker"));
+        // SMOKE_CORE_ONLY=1: DeployCore without DeployToken ($ORRY launched externally, e.g. on a launchpad).
+        bool coreOnly = vm.envOr("SMOKE_CORE_ONLY", false);
         console2.log("Fork block / timestamp:", block.number, block.timestamp);
 
         _vaultSmoke();
         _creditSmoke();
         _swapSmoke();
         _otcCreateAndFill();
+        if (coreOnly) {
+            vm.warp(block.timestamp + 1 days + 1); // the token-stage timelock warp normally passes the 1-day cliff
+            _otcClaim();
+            console2.log("ALL CORE SMOKE CHECKS PASSED (token stage skipped)");
+            return;
+        }
+        orry = OrreryToken(vm.parseJsonAddress(json, ".contracts.OrreryToken"));
+        locker = OrreryLpLocker(vm.parseJsonAddress(json, ".contracts.OrreryLpLocker"));
         _timelockStage3();
         _buybackSmoke();
         _otcClaim();
