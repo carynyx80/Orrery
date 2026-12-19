@@ -14,7 +14,7 @@ export const BRAND = {
   socials: {
     x: "",
     discord: "",
-    github: "",
+    github: "https://github.com/carynyx80/Orrery",
     docs: "/docs/trust",
   },
   fonts: {

@@ -2,6 +2,7 @@
 
 import { ConnectButton } from "@rainbow-me/rainbowkit";
 import Link from "next/link";
+import { GitHubIconLink } from "@/components/brand/GitHubLink";
 import { OrreryMark } from "@/components/brand/OrreryMark";
 import { Badge } from "@/components/ui";
 import { BRAND } from "@/config/brand";
@@ -37,6 +38,7 @@ export function TopTelemetryStrip() {
         <TokenStatus />
       </div>
       <div className="ml-auto flex items-center gap-1">
+        <GitHubIconLink className="hidden md:inline-flex" />
         <ThemeToggle />
         <AudioToggle />
         <div className="ml-1 hidden sm:block">

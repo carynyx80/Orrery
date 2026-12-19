@@ -3,7 +3,7 @@
 import { COMPANY_WALLET } from "@orrery/shared";
 import Link from "next/link";
 import { Wordmark } from "@/components/brand/OrreryMark";
-import { IconExternal } from "@/components/icons";
+import { IconExternal, IconGitHub } from "@/components/icons";
 import { replayIntro } from "@/components/intro/introState";
 import { BRAND } from "@/config/brand";
 import { activeChain, explorerAddress } from "@/config/chains";
@@ -25,6 +25,16 @@ export function MarketingFooter() {
         <div className="max-w-sm">
           <Wordmark />
           <p className="mt-4 text-sm leading-relaxed text-muted">{BRAND.tagline}</p>
+          {BRAND.socials.github && (
+            <a
+              href={BRAND.socials.github}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-md border border-border px-3 text-sm text-fg transition hover:border-accent hover:text-accent"
+            >
+              <IconGitHub size={16} /> View source on GitHub <IconExternal size={14} />
+            </a>
+          )}
           <div className="mt-6 rounded-lg border border-border bg-bg p-4">
             <div className="eyebrow">Orrery treasury · multisig default</div>
             <a
@@ -62,9 +72,16 @@ export function MarketingFooter() {
           <span>
             © {new Date().getFullYear()} {BRAND.name} · {BRAND.domain} · Non-custodial software on {activeChain.name} ({activeChain.id})
           </span>
-          <button type="button" onClick={replayIntro} className="min-h-[44px] self-start rounded px-1 text-left hover:text-fg sm:self-auto">
-            Replay intro
-          </button>
+          <div className="flex items-center gap-4">
+            {BRAND.socials.github && (
+              <a href={BRAND.socials.github} target="_blank" rel="noreferrer noopener" className="inline-flex min-h-[44px] items-center gap-1.5 hover:text-fg">
+                <IconGitHub size={14} /> GitHub
+              </a>
+            )}
+            <button type="button" onClick={replayIntro} className="min-h-[44px] self-start rounded px-1 text-left hover:text-fg sm:self-auto">
+              Replay intro
+            </button>
+          </div>
         </div>
       </div>
     </footer>

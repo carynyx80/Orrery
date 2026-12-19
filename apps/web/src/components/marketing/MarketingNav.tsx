@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { GitHubIconLink } from "@/components/brand/GitHubLink";
 import { Wordmark } from "@/components/brand/OrreryMark";
-import { IconArrowRight, IconClose, IconMenu } from "@/components/icons";
+import { IconArrowRight, IconClose, IconGitHub, IconMenu } from "@/components/icons";
 import { ThemeToggle } from "@/components/shell/Controls";
 import { cx } from "@/components/ui";
 import { BRAND } from "@/config/brand";
@@ -56,6 +57,7 @@ export function MarketingNav() {
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-1.5">
+          <GitHubIconLink className="hidden sm:inline-flex" />
           <ThemeToggle />
           <Link
             href="/perps"
@@ -85,6 +87,18 @@ export function MarketingNav() {
                 </Link>
               </li>
             ))}
+            {BRAND.socials.github && (
+              <li>
+                <a
+                  href={BRAND.socials.github}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="flex min-h-[48px] items-center gap-2 border-b border-border/60 text-base text-fg"
+                >
+                  <IconGitHub size={18} /> GitHub
+                </a>
+              </li>
+            )}
           </ul>
           <Link
             href="/perps"
