@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
 import type { PrismaClient } from "@prisma/client";
 import pino, { type Logger } from "pino";
+import { BaseError, ContractFunctionRevertedError } from "viem";
 import type { RuntimeState } from "./app.js";
 import { loadConfig, type AppConfig } from "./config/env.js";
 import { syncBuilderFees } from "./hyperliquid/builderFees.js";
@@ -34,6 +35,16 @@ export function startWorker(opts: { db: PrismaClient; config: AppConfig; service
     db,
     chain: new ViemChainReader(services.client),
     pricer: services.pricer,
+    // A valuation that reverts at the lock block (e.g. oracle stale then) is stored as unpriced;
+    // transport errors are rethrown so the chunk is retried rather than silently unpriced.
+    lpValueUsdWad: async (tokenId, blockNumber) => {
+      try {
+        return await services.chain.lpValueUsdWad(tokenId, blockNumber);
+      } catch (e) {
+        if (e instanceof BaseError && e.walk((x) => x instanceof ContractFunctionRevertedError)) return null;
+        throw e;
+      }
+    },
     chainId: config.chainId,
     contracts: services.contracts,
     log: log.child({ component: "indexer" }),

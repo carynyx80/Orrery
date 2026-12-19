@@ -3,7 +3,7 @@ import type { UsdPricer } from "../../src/chain/pricer.js";
 import type { ContractMap } from "../../src/chain/deployments.js";
 
 /** Chain stub for HTTP tests: nothing deployed, head block fixed, no live reads. */
-export function stubChain(contracts: ContractMap = {}): ChainService {
+export function stubChain(contracts: ContractMap = {}, overrides: Partial<ChainService> = {}): ChainService {
   return {
     contracts,
     headBlock: async () => 1_000n,
@@ -15,7 +15,10 @@ export function stubChain(contracts: ContractMap = {}): ChainService {
     vaultState: async () => null,
     burnRouterState: async () => null,
     creditAccount: async () => null,
+    lpPosition: async () => null,
+    lpValueUsdWad: async () => null,
     rewardsMaxEpochAllocation: async () => null,
+    ...overrides,
   };
 }
 

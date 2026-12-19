@@ -1,15 +1,7 @@
-import { BPS, PARAMS } from "@orrery/shared";
+import { BPS } from "@orrery/shared";
 
 const RAY = 10n ** 27n;
 const WAD = 10n ** 18n;
-
-/** §5.3 kinked borrow APR (RAY) for a utilization (WAD). */
-export function borrowAprRay(utilizationWad: bigint): bigint {
-  const { baseRateRay, kinkUtilizationWad, slope1Ray, slope2Ray } = PARAMS.vault;
-  const u = utilizationWad > WAD ? WAD : utilizationWad;
-  if (u <= kinkUtilizationWad) return baseRateRay + (slope1Ray * u) / kinkUtilizationWad;
-  return baseRateRay + slope1Ray + (slope2Ray * (u - kinkUtilizationWad)) / (WAD - kinkUtilizationWad);
-}
 
 /** Per-second compounding APY = e^apr - 1 (series to 6 terms, exact integer RAY math). */
 export function aprToApyRay(aprRay: bigint): bigint {
@@ -30,11 +22,14 @@ export interface VaultRates {
   supplyApyBps: number;
 }
 
-/** Supply APY = borrow APY x utilization x (1 - reserveFactor). */
-export function vaultRates(totalAssets: bigint, totalBorrows: bigint, reserveFactorBps: number): VaultRates {
-  if (totalAssets === 0n) return { utilizationBps: 0, borrowApyBps: rayToBps(aprToApyRay(borrowAprRay(0n))), supplyApyBps: 0 };
-  const utilWad = (totalBorrows * WAD) / totalAssets;
-  const borrowApy = aprToApyRay(borrowAprRay(utilWad));
-  const supplyApy = (((borrowApy * utilWad) / WAD) * BigInt(BPS - reserveFactorBps)) / BigInt(BPS);
-  return { utilizationBps: Number((utilWad * BigInt(BPS)) / WAD), borrowApyBps: rayToBps(borrowApy), supplyApyBps: rayToBps(supplyApy) };
+/**
+ * Rates from the deployed OrreryVault's own rate model: utilizationWad(), borrowRatePerYearRay()
+ * and supplyRatePerYearRay() (per-year APRs, RAY), shown as per-second-compounded APYs.
+ */
+export function vaultRatesFromChain(v: { utilizationWad: bigint; borrowRatePerYearRay: bigint; supplyRatePerYearRay: bigint }): VaultRates {
+  return {
+    utilizationBps: Number((v.utilizationWad * BigInt(BPS)) / WAD),
+    borrowApyBps: rayToBps(aprToApyRay(v.borrowRatePerYearRay)),
+    supplyApyBps: rayToBps(aprToApyRay(v.supplyRatePerYearRay)),
+  };
 }

@@ -71,7 +71,7 @@ describe.skipIf(!HAS_DB)("OTC projection handlers (Postgres)", () => {
     expect(deal).toMatchObject({ status: "OPEN", cliffSeconds: 3600, vestingSeconds: 7200, allowedTaker: null });
 
     // Partial fill #1 (4 WETH) -> vesting position #1
-    await project(ev("OtcDealFilled", { dealId: "1", taker: TAKER_A, referrer: MAKER, fillSellAmount: (4n * E18).toString(), buyAmountDue: "8000000000", protocolFee: "20000000", remainingSellAmount: (6n * E18).toString() }));
+    await project(ev("OtcDealFilled", { dealId: "1", taker: TAKER_A, referrer: MAKER, fillSellAmount: (4n * E18).toString(), buyAmountPaid: "8000000000", protocolFee: "20000000", remainingSellAmount: (6n * E18).toString(), vestingId: "1" }));
     await project(ev("OtcVestingCreated", { vestingId: "1", dealId: "1", taker: TAKER_A, sellToken: WETH, totalAmount: (4n * E18).toString(), startTime: String(T0), cliffEnd: String(T0 + 3600), endTime: String(T0 + 10_800) }));
     deal = await db.otcDeal.findUniqueOrThrow({ where: { dealId: 1 } });
     expect(deal.status).toBe("OPEN");
@@ -82,12 +82,12 @@ describe.skipIf(!HAS_DB)("OTC projection handlers (Postgres)", () => {
     const mid = serializeVesting(pos1, new Date((T0 + 3600 + 3600) * 1000));
     expect(mid).toMatchObject({ vestedRaw: (2n * E18).toString(), claimableRaw: (2n * E18).toString(), claimedRaw: "0" });
 
-    await project(ev("OtcVestingClaimed", { vestingId: "1", taker: TAKER_A, amount: (2n * E18).toString(), totalClaimed: (2n * E18).toString() }));
+    await project(ev("OtcVestingClaimed", { vestingId: "1", taker: TAKER_A, sellToken: WETH, amount: (2n * E18).toString(), totalClaimed: (2n * E18).toString() }));
     const afterClaim = serializeVesting(await db.otcVestingPosition.findUniqueOrThrow({ where: { vestingId: 1 } }), new Date((T0 + 3600 + 3600) * 1000));
     expect(afterClaim.claimableRaw).toBe("0");
 
     // Dust completion: final fill takes the full remainder -> FILLED.
-    await project(ev("OtcDealFilled", { dealId: "1", taker: TAKER_B, referrer: MAKER, fillSellAmount: (6n * E18).toString(), buyAmountDue: "12000000000", protocolFee: "30000000", remainingSellAmount: "0" }));
+    await project(ev("OtcDealFilled", { dealId: "1", taker: TAKER_B, referrer: MAKER, fillSellAmount: (6n * E18).toString(), buyAmountPaid: "12000000000", protocolFee: "30000000", remainingSellAmount: "0", vestingId: "2" }));
     await project(ev("OtcVestingCreated", { vestingId: "2", dealId: "1", taker: TAKER_B, sellToken: WETH, totalAmount: (6n * E18).toString(), startTime: String(T0 + 100), cliffEnd: String(T0 + 3700), endTime: String(T0 + 10_900) }));
     const filled = await db.otcDeal.findUniqueOrThrow({ where: { dealId: 1 }, include: { vestings: true } });
     expect(filled.status).toBe("FILLED");
@@ -96,15 +96,15 @@ describe.skipIf(!HAS_DB)("OTC projection handlers (Postgres)", () => {
     const totalVesting = filled.vestings.reduce((s, v) => s + BigInt(v.totalRaw.toFixed(0)), 0n);
     expect(totalVesting + BigInt(filled.remainingSellRaw.toFixed(0))).toBe(BigInt(filled.totalSellRaw.toFixed(0)));
 
-    await project(ev("OtcVestingClaimed", { vestingId: "1", taker: TAKER_A, amount: (2n * E18).toString(), totalClaimed: (4n * E18).toString() }));
+    await project(ev("OtcVestingClaimed", { vestingId: "1", taker: TAKER_A, sellToken: WETH, amount: (2n * E18).toString(), totalClaimed: (4n * E18).toString() }));
     await expect(
-      project(ev("OtcVestingClaimed", { vestingId: "1", taker: TAKER_A, amount: "1", totalClaimed: (4n * E18 + 1n).toString() })),
+      project(ev("OtcVestingClaimed", { vestingId: "1", taker: TAKER_A, sellToken: WETH, amount: "1", totalClaimed: (4n * E18 + 1n).toString() })),
     ).rejects.toThrow(/exceeds/);
   });
 
   it("cancels the unfilled remainder without touching existing fills, and reports expiry", async () => {
     await project(created(2));
-    await project(ev("OtcDealFilled", { dealId: "2", taker: TAKER_A, referrer: MAKER, fillSellAmount: (3n * E18).toString(), buyAmountDue: "6000000000", protocolFee: "15000000", remainingSellAmount: (7n * E18).toString() }));
+    await project(ev("OtcDealFilled", { dealId: "2", taker: TAKER_A, referrer: MAKER, fillSellAmount: (3n * E18).toString(), buyAmountPaid: "6000000000", protocolFee: "15000000", remainingSellAmount: (7n * E18).toString(), vestingId: "0" }));
     await project(ev("OtcDealCancelled", { dealId: "2", maker: MAKER, refundedSellAmount: (7n * E18).toString() }));
     const deal = await db.otcDeal.findUniqueOrThrow({ where: { dealId: 2 } });
     expect(deal.status).toBe("CANCELLED");

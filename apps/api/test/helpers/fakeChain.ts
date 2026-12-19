@@ -1,4 +1,4 @@
-import { keccak256, toHex, type Abi } from "viem";
+import { decodeEventLog, encodeAbiParameters, encodeEventTopics, keccak256, toHex, type Abi, type AbiEvent } from "viem";
 import type { BlockHeader, ChainReader, RawDecodedLog } from "../../src/indexer/types.js";
 
 export interface FakeLogSpec {
@@ -6,6 +6,24 @@ export interface FakeLogSpec {
   args: Record<string, unknown>;
   logIndex?: number;
   txSalt?: string;
+}
+
+/**
+ * Encodes a log spec with the contract's real event ABI and decodes it back, exactly as viem's
+ * getLogs would: an unknown event name, a missing argument or a wrongly typed value throws.
+ */
+export function roundTripLog(abi: Abi, spec: Pick<FakeLogSpec, "eventName" | "args">): { eventName: string; args: Record<string, unknown> } {
+  const event = abi.find((e): e is AbiEvent => e.type === "event" && e.name === spec.eventName);
+  if (!event) throw new Error(`event ${spec.eventName} is not in the contract ABI`);
+  for (const input of event.inputs) {
+    if (!(input.name! in spec.args)) throw new Error(`${spec.eventName}: missing arg "${input.name}"`);
+  }
+  const indexedArgs = Object.fromEntries(event.inputs.filter((i) => i.indexed).map((i) => [i.name!, spec.args[i.name!]]));
+  const dataInputs = event.inputs.filter((i) => !i.indexed);
+  const topics = encodeEventTopics({ abi: [event], eventName: event.name, args: indexedArgs } as never);
+  const data = encodeAbiParameters(dataInputs, dataInputs.map((i) => spec.args[i.name!]));
+  const decoded = decodeEventLog({ abi, data, topics: topics as [`0x${string}`, ...`0x${string}`[]] }) as unknown as { eventName: string; args: Record<string, unknown> };
+  return { eventName: decoded.eventName, args: decoded.args };
 }
 
 /**
@@ -54,15 +72,14 @@ export class FakeChain implements ChainReader {
     return { number: n, hash: this.hashOf(n), parentHash: this.hashOf(n - 1n), timestamp: 1_797_000_000n + n * 2n };
   }
 
-  async getLogs(address: `0x${string}`, _abi: Abi, from: bigint, to: bigint): Promise<RawDecodedLog[]> {
+  async getLogs(address: `0x${string}`, abi: Abi, from: bigint, to: bigint): Promise<RawDecodedLog[]> {
     this.getLogsCalls.push({ from, to });
     const out: RawDecodedLog[] = [];
     for (let n = from; n <= to; n++) {
       const specs = this.logs.get(`${this.fork(n)}:${address.toLowerCase()}`)?.get(n) ?? [];
       specs.forEach((s, i) =>
         out.push({
-          eventName: s.eventName,
-          args: s.args,
+          ...roundTripLog(abi, s),
           blockNumber: n,
           blockHash: this.hashOf(n),
           transactionHash: keccak256(toHex(`${this.fork(n)}:${n}:${s.txSalt ?? i}`)),

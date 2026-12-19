@@ -32,6 +32,8 @@ export interface IndexerDeps {
   db: PrismaClient;
   chain: ChainReader;
   pricer: UsdPricer;
+  /** Values LP NFT collateral at its lock block (OrreryLPCredit.lpValueUsdWad). */
+  lpValueUsdWad?: (tokenId: bigint, blockNumber: bigint) => Promise<bigint | null>;
   chainId: number;
   contracts: ContractMap;
   log: IndexerLogger;
@@ -206,6 +208,7 @@ export class Indexer {
       pricer: this.deps.pricer,
       findDealBuyToken: async (dealId) =>
         (await db.otcDeal.findUnique({ where: { dealId }, select: { buyToken: true } }))?.buyToken ?? null,
+      ...(this.deps.lpValueUsdWad ? { lpValueUsdWad: this.deps.lpValueUsdWad } : {}),
     });
 
     const events: StoredEvent[] = logs.map((l, i) => ({

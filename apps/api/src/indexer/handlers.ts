@@ -11,7 +11,12 @@ export const HL_SNAPSHOT_PREFIX = "hl:";
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const INT4_MAX = 2_147_483_647;
 
-/** Arg names that carry token addresses; any hard-denied value quarantines the event. */
+/**
+ * Arg names that carry token addresses in the indexed contract ABIs; any hard-denied value
+ * quarantines the event. Covers OrreryCredit (token, collateralToken, tokenOut), OrrerySwapRouter
+ * (tokenIn, tokenOut), OrreryOTC (sellToken, buyToken), OrreryFixedCredit (collateralToken) and
+ * FeeBurnRouter (token).
+ */
 const TOKEN_ARG_NAMES = ["token", "tokenIn", "tokenOut", "sellToken", "buyToken", "collateralToken"] as const;
 
 export const FEE_SOURCE_BY_INDEX: Record<number, FeeSource> = {
@@ -53,6 +58,7 @@ const secondsToDate = (s: bigint) => new Date(Number(s) * 1000);
 const clampInt4 = (v: bigint) => (v > BigInt(INT4_MAX) ? INT4_MAX : Number(v));
 
 // ------------------------------------------------------------------ OTC (§6.2)
+// Deal and vesting ids are 1-indexed on-chain; OtcDealFilled.vestingId == 0 marks an instant fill.
 
 const otcHandlers: Record<string, Handler> = {
   async OtcDealCreated({ tx, event }) {
@@ -152,6 +158,9 @@ const otcHandlers: Record<string, Handler> = {
 };
 
 // ------------------------------------------------------------------ FeeBurnRouter (§7.3)
+// FeeTokenConverted and AccruedOrryBurned stay in ProtocolEvent only: conversions move already
+// recorded revenue from a fee token into USDG, and the burns ledger reads accrued $ORRY burns
+// from ProtocolEvent alongside BurnExecution.
 
 const feeBurnRouterHandlers: Record<string, Handler> = {
   async ProtocolFeeReceived({ tx, event, log }) {
@@ -196,6 +205,7 @@ const feeBurnRouterHandlers: Record<string, Handler> = {
   },
 
   async BuybackAndBurnExecuted({ tx, event }) {
+    // usdgSpent is the amount swapped into $ORRY, i.e. after the caller bounty was paid out.
     const data = {
       blockTime: event.blockTime,
       caller: argAddr(event, "caller"),
@@ -209,8 +219,9 @@ const feeBurnRouterHandlers: Record<string, Handler> = {
 };
 
 /**
- * Projection handlers per contract, keyed by event name. Events without a handler are kept
- * in ProtocolEvent only (credit/vault/LP/fixed/rewards history is read from there).
+ * Projection handlers keyed by (contract, eventName). Events without a handler are kept in
+ * ProtocolEvent only: credit, vault, LP credit, fixed credit and rewards history (including the
+ * two different BadDebtRealized events) is read from there by the points engine and routes.
  */
 export const PROJECTION_HANDLERS: Partial<Record<IndexedContractName, Record<string, Handler>>> = {
   OrreryOTC: otcHandlers,
@@ -264,7 +275,11 @@ export interface EnrichDeps {
   pricer: UsdPricer;
   /** Returns the buy token of a deal already projected in the DB. */
   findDealBuyToken(dealId: string): Promise<string | null>;
+  /** OrreryLPCredit.lpValueUsdWad(tokenId) at a block; values LP collateral at lock time. */
+  lpValueUsdWad?(tokenId: bigint, blockNumber: bigint): Promise<bigint | null>;
 }
+
+const WAD_TO_E6 = 10n ** 12n;
 
 /**
  * Builds persisted payloads for a chunk of logs, attaching USD valuations read at the event
@@ -293,8 +308,11 @@ export async function buildPayloads(
       } else if (l.eventName === "OtcDealFilled") {
         const dealId = String(args.dealId);
         const buyToken = chunkDealBuyToken.get(dealId) ?? (await deps.findDealBuyToken(dealId));
-        const usd = buyToken ? await deps.pricer.usdValueE6(buyToken, BigInt(String(args.buyAmountDue)), l.blockNumber) : null;
+        const usd = buyToken ? await deps.pricer.usdValueE6(buyToken, BigInt(String(args.buyAmountPaid)), l.blockNumber) : null;
         payload.usdValueE6 = usd === null ? null : usd.toString();
+      } else if (contractName === "OrreryLPCredit" && l.eventName === "LPLocked") {
+        const wad = deps.lpValueUsdWad ? await deps.lpValueUsdWad(BigInt(String(args.tokenId)), l.blockNumber) : null;
+        payload.usdValueE6 = wad === null ? null : (wad / WAD_TO_E6).toString();
       } else if (l.eventName === "ProtocolFeeReceived") {
         const usd = await deps.pricer.usdValueE6(String(args.token), BigInt(String(args.amount)), l.blockNumber);
         payload.usdValueE6 = usd === null ? null : usd.toString();

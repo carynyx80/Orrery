@@ -8,7 +8,7 @@ import {
   type UserActivity,
 } from "../src/points/calculator.js";
 import { EPOCH_SECONDS, epochBounds, epochIdAt } from "../src/points/epoch.js";
-import { builderRoutedVolumeE6, creditDebtChanges, integrateBalances } from "../src/points/gather.js";
+import { builderRoutedVolumeE6, creditDebtChanges, integrateBalances, lpCollateralChanges, type EventRow } from "../src/points/gather.js";
 import { tierForVolumeE6 } from "../src/points/referralTiers.js";
 
 const USD = (n: number) => BigInt(n) * 1_000_000n;
@@ -108,20 +108,61 @@ describe("epochs", () => {
   });
 });
 
+const RAY = 10n ** 27n;
+const credit = (eventName: string, sec: number, args: Record<string, string>): EventRow => ({
+  eventName,
+  blockTime: new Date(sec * 1000),
+  payload: { contractName: "OrreryCredit", args },
+});
+
 describe("time-weighted balances", () => {
-  it("integrates principal over the epoch window, clamping at zero", () => {
+  it("integrates OrreryCredit debt (newScaledDebt x borrowIndex) over the epoch window", () => {
     const start = 1_000;
     const end = 1_000 + 86_400;
+    const idx = RAY.toString();
     const changes = creditDebtChanges([
-      { eventName: "Borrowed", blockTime: new Date(500 * 1000), payload: { contractName: "OrreryCredit", args: { user: "0xa", usdgAmount: "100" } } },
-      { eventName: "Repaid", blockTime: new Date((1_000 + 43_200) * 1000), payload: { contractName: "OrreryCredit", args: { borrower: "0xa", usdgAmount: "50" } } },
-      { eventName: "Borrowed", blockTime: new Date((1_000 + 43_200) * 1000), payload: { contractName: "OrreryCredit", args: { user: "0xb", usdgAmount: "10" } } },
-      { eventName: "Repaid", blockTime: new Date((1_000 + 50_000) * 1000), payload: { contractName: "OrreryCredit", args: { borrower: "0xb", usdgAmount: "999" } } },
-      { eventName: "Borrowed", blockTime: new Date((end + 10) * 1000), payload: { contractName: "OrreryCredit", args: { user: "0xa", usdgAmount: "1000000" } } },
+      credit("Borrowed", 500, { user: "0xa", to: "0xa", usdgAmount: "100", scaledDebtAdded: "100", newScaledDebt: "100", borrowIndex: idx }),
+      credit("Repaid", 1_000 + 43_200, { payer: "0xa", borrower: "0xa", usdgAmount: "50", scaledDebtRemoved: "50", newScaledDebt: "50", borrowIndex: idx }),
+      credit("Borrowed", 1_000 + 43_200, { user: "0xb", to: "0xb", usdgAmount: "10", scaledDebtAdded: "10", newScaledDebt: "10", borrowIndex: idx }),
+      credit("Repaid", 1_000 + 50_000, { payer: "0xc", borrower: "0xb", usdgAmount: "10", scaledDebtRemoved: "10", newScaledDebt: "0", borrowIndex: idx }),
+      credit("Borrowed", end + 10, { user: "0xa", to: "0xa", usdgAmount: "1000000", scaledDebtAdded: "1000000", newScaledDebt: "1000050", borrowIndex: idx }),
     ]);
     const out = integrateBalances(changes, start, end);
     expect(out.get("0xa")).toBe(100n * 43_200n + 50n * 43_200n);
     expect(out.get("0xb")).toBe(10n * (50_000n - 43_200n));
+  });
+
+  it("rounds debt up like the contract, ignores Liquidated (its Repaid carries the debt) and zeroes bad debt", () => {
+    const idx = ((RAY * 11n) / 10n).toString(); // borrow index 1.1
+    const changes = creditDebtChanges([
+      credit("Borrowed", 0, { user: "0xa", to: "0xa", usdgAmount: "1000", scaledDebtAdded: "909", newScaledDebt: "909", borrowIndex: idx }),
+      credit("Repaid", 100, { payer: "0xl", borrower: "0xa", usdgAmount: "500", scaledDebtRemoved: "454", newScaledDebt: "455", borrowIndex: idx }),
+      credit("Liquidated", 100, { liquidator: "0xl", borrower: "0xa", collateralToken: "0xt", repaidUsdg: "500", seizedRaw: "1", healthFactorBeforeWad: "1", closeFactorBps: "5000" }),
+      credit("BadDebtRealized", 200, { borrower: "0xa", residualDebtUsdg: "501" }),
+    ]);
+    expect(changes.map((c) => c.set)).toEqual([1_000n, 501n, 0n]); // ceil(909*1.1)=1000, ceil(455*1.1)=501
+    expect(integrateBalances(changes, 0, 300).get("0xa")).toBe(1_000n * 100n + 501n * 100n);
+  });
+
+  it("values LP collateral at lock, cuts it pro rata on liquidation and removes it on unlock", () => {
+    const lp = (eventName: string, sec: number, args: Record<string, string>, usdValueE6?: string | null): EventRow => ({
+      eventName,
+      blockTime: new Date(sec * 1000),
+      payload: { contractName: "OrreryLPCredit", args, ...(usdValueE6 !== undefined ? { usdValueE6 } : {}) },
+    });
+    const changes = lpCollateralChanges([
+      lp("LPLocked", 0, { owner: "0xa", tokenId: "7", poolId: "0x01", liquidity: "1000" }, "2000"),
+      lp("LPLocked", 0, { owner: "0xb", tokenId: "8", poolId: "0x01", liquidity: "1000" }, null),
+      lp("LPLiquidated", 100, { liquidator: "0xl", owner: "0xa", tokenId: "7", repaidUsdg: "1", liquidityRemoved: "250", amount0: "0", amount1: "0" }),
+      lp("LPUnlocked", 200, { owner: "0xa", tokenId: "7" }),
+      lp("LPUnlocked", 200, { owner: "0xb", tokenId: "8" }),
+    ]);
+    expect(changes.map((c) => [c.user, c.delta])).toEqual([
+      ["0xa", 2_000n],
+      ["0xa", -500n],
+      ["0xa", -1_500n],
+    ]);
+    expect(integrateBalances(changes, 0, 300).get("0xa")).toBe(2_000n * 100n + 1_500n * 100n);
   });
 });
 

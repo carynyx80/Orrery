@@ -1,0 +1,131 @@
+name: CI
+
+# Spec §13.2: runs on every pull request and push to main. A weekly scheduled job (and manual
+# dispatch) runs the Robinhood Chain 4663 fork suite against secrets.RBH_MAINNET_RPC_URL.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "22"
+
+jobs:
+  contracts:
+    name: Contracts (forge fmt + forge test)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/contracts
+    env:
+      FOUNDRY_PROFILE: ci
+      # foundry.toml sets offline = true for hermetic local builds against the vendored libs in
+      # packages/contracts/lib; CI lets forge download the pinned solc 0.8.28 once.
+      FOUNDRY_OFFLINE: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+
+      - name: Toolchain
+        run: forge --version
+
+      - name: Format check
+        run: forge fmt --check
+
+      - name: Build
+        run: forge build --sizes
+
+      - name: Test (unit + fuzz + invariant)
+        run: forge test -vv
+
+  node:
+    name: Shared, API (Postgres 16), Web, hygiene gate
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: orrery
+          POSTGRES_PASSWORD: orrery
+          POSTGRES_DB: orrery_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U orrery -d orrery_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://orrery:orrery@localhost:5432/orrery_test
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build @orrery/shared
+        run: pnpm --filter @orrery/shared build
+
+      - name: Typecheck @orrery/api
+        run: pnpm --filter @orrery/api typecheck
+
+      - name: Test @orrery/api (migrations applied to Postgres 16)
+        run: pnpm --filter @orrery/api test
+
+      - name: Build @orrery/web
+        run: pnpm --filter @orrery/web build
+
+      - name: Hygiene & safety grep gate
+        run: node scripts/hygiene-check.mjs --require-web-build
+
+  fork:
+    name: Robinhood Chain 4663 fork tests
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/contracts
+    env:
+      FOUNDRY_PROFILE: ci
+      FOUNDRY_OFFLINE: "false"
+      FORK_TESTS: "1"
+      RBH_MAINNET_RPC_URL: ${{ secrets.RBH_MAINNET_RPC_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+
+      - name: Require RPC secret
+        run: |
+          if [ -z "$RBH_MAINNET_RPC_URL" ]; then
+            echo "::error::secrets.RBH_MAINNET_RPC_URL is not set; the fork suite needs a Robinhood Chain 4663 RPC."
+            exit 1
+          fi
+
+      - name: Fork tests
+        run: forge test --match-path 'test/fork/**' -vv
