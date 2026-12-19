@@ -35,6 +35,9 @@ const EnvSchema = z.object({
     ),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
   RUN_WORKER: boolish.default(true),
+  /** Reverse-proxy hops in front of the API. The client IP (rate limiting) is taken this many hops from the right
+   *  of X-Forwarded-For, so a client cannot spoof it. 0 = not behind a proxy. */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
 });
 
 export type AppConfig = z.infer<typeof EnvSchema> & { chainId: 4663 };

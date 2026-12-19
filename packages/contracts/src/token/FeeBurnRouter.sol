@@ -98,6 +98,7 @@ contract FeeBurnRouter is IFeeBurnRouter, V4SwapExecutor, Ownable, ReentrancyGua
     error OrryAlreadySet();
     error OrryNotSet();
     error BurnPoolNotSet();
+    error PriceReferenceRequired();
     error OracleNotSet();
     error UnconvertibleToken(address token);
     error OraclePriceUnavailable(address token);
@@ -295,10 +296,9 @@ contract FeeBurnRouter is IFeeBurnRouter, V4SwapExecutor, Ownable, ReentrancyGua
     /// @notice Minimum $ORRY a buyback of `usdgToSwap` must return given the caller's `minOrryOut`.
     function requiredOrryOut(uint256 usdgToSwap, uint256 minOrryOut) public view returns (uint256) {
         IOrryPriceReference ref = orryPriceReference;
-        if (address(ref) == address(0)) {
-            if (minOrryOut == 0) revert MinOrryOutRequired();
-            return minOrryOut;
-        }
+        // A manipulation-resistant reference is mandatory: a caller-supplied minimum alone lets the caller
+        // sandwich the buyback (pass minOrryOut = 1 and keep the price impact).
+        if (address(ref) == address(0)) revert PriceReferenceRequired();
         uint256 orryPerUsdg = ref.orryPerUsdgWad();
         if (orryPerUsdg == 0) revert InvalidReferencePrice();
         uint256 expected = Math.mulDiv(usdgToSwap, orryPerUsdg, usdgUnit);
@@ -340,12 +340,17 @@ contract FeeBurnRouter is IFeeBurnRouter, V4SwapExecutor, Ownable, ReentrancyGua
     /// @notice Sets (or clears with address(0)) the $ORRY / USDG time-weighted reference price.
     function setOrryPriceReference(IOrryPriceReference reference_) external onlyOwner {
         orryPriceReference = reference_;
+        if (address(reference_) == address(0) && burnEnabled) {
+            burnEnabled = false;
+            emit BurnDisabledByOwner();
+        }
         emit OrryPriceReferenceSet(address(reference_));
     }
 
     /// @notice Enables buyback-and-burn on the given $ORRY / USDG Uniswap v4 pool.
     function enableBurn(uint24 fee, int24 tickSpacing, address hooks) external onlyOwner {
         if (orry == address(0)) revert OrryNotSet();
+        if (address(orryPriceReference) == address(0)) revert PriceReferenceRequired();
         _setDefaultPool(usdg, orry, fee, tickSpacing, hooks);
         burnEnabled = true;
         emit BurnEnabled(fee, tickSpacing, hooks);
@@ -355,6 +360,9 @@ contract FeeBurnRouter is IFeeBurnRouter, V4SwapExecutor, Ownable, ReentrancyGua
     ///         Pass address(0) to clear the adapter and fall back to the default pool set by `enableBurn`.
     function setBuybackAdapter(IOrryBuybackAdapter adapter_) external onlyOwner {
         if (orry == address(0)) revert OrryNotSet();
+        if (address(adapter_) != address(0) && address(orryPriceReference) == address(0)) {
+            revert PriceReferenceRequired();
+        }
         buybackAdapter = adapter_;
         if (address(adapter_) != address(0)) {
             burnEnabled = true;

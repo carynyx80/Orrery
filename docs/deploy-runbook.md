@@ -105,6 +105,8 @@ forge script script/DeployCore.s.sol --rpc-url $RBH_MAINNET_RPC_URL --resume --v
 > 2. `FeeBurnRouter.setBuybackAdapter(<adapter>)` once the graduated pool is known (adapter implements
 >    `IOrryBuybackAdapter`; the router enforces min-out and the exact USDG pull itself), or `enableBurn(fee,
 >    tickSpacing, hooks)` if a USDG/$ORRY v4 pool exists.
+> Burns cannot be enabled without `FeeBurnRouter.setOrryPriceReference(<TWAP reference>)` first: `enableBurn` and
+> `setBuybackAdapter` revert with `PriceReferenceRequired` (a caller-supplied minimum alone can be sandwiched).
 > Set `NEXT_PUBLIC_ORRY_TOKEN_ADDRESS` on the Railway web service so the site shows the token.
 > Rehearse core-only with `SMOKE_CORE_ONLY=1 forge script script/SmokeFork.s.sol ...`.
 > The section below is kept for reference.

@@ -45,6 +45,8 @@ abstract contract FeeBurnFixture is V4Harness {
         fbr = new FeeBurnRouter(manager, address(usdg), address(orry), IOrreryPriceOracle(address(oracle)), owner);
         vm.startPrank(owner);
         fbr.setFeeSource(source, true);
+        priceRef.set(1e18); // lenient floor (pool trades ~100 ORRY/USDG); reference-specific tests set their own value
+        fbr.setOrryPriceReference(priceRef);
         fbr.enableBurn(3000, 60, address(0));
         vm.stopPrank();
         oracle.setPrice(address(usdg), 1e18);

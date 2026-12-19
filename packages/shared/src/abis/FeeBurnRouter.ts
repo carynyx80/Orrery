@@ -1737,6 +1737,11 @@ export const feeBurnRouterAbi = [
   },
   {
     "type": "error",
+    "name": "PriceReferenceRequired",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "ReentrancyGuardReentrantCall",
     "inputs": []
   },

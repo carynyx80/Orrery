@@ -35,7 +35,8 @@ export interface AppDeps {
   db: PrismaClient;
   chain: ChainService;
   pricer: UsdPricer;
-  config: Pick<AppConfig, "CORS_ORIGIN" | "LOG_LEVEL" | "chainId" | "HL_BUILDER_ADDRESS">;
+  config: Pick<AppConfig, "CORS_ORIGIN" | "LOG_LEVEL" | "chainId" | "HL_BUILDER_ADDRESS"> &
+    Partial<Pick<AppConfig, "TRUST_PROXY_HOPS">>;
   runtime: RuntimeState;
   nonces?: NonceStore;
   now?: () => Date;
@@ -64,7 +65,9 @@ declare module "fastify" {
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: deps.logger === false ? false : { level: deps.config.LOG_LEVEL },
-    trustProxy: true,
+    // Trust exactly N proxy hops: req.ip is the address N hops from the right of X-Forwarded-For,
+    // so a client-supplied X-Forwarded-For cannot change the rate-limit key.
+    trustProxy: (_addr: string, hop: number) => hop < (deps.config.TRUST_PROXY_HOPS ?? 1),
     bodyLimit: 64 * 1024,
   });
   app.setValidatorCompiler(validatorCompiler);

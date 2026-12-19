@@ -241,10 +241,20 @@ contract FeeBurnRouterTest is FeeBurnFixture {
         assertEq(bounty, 25e6);
     }
 
-    function test_buyback_noReference_requiresMinOut() public {
+    /// Without a price reference the buyback could be sandwiched (caller passes minOrryOut = 1), so a missing
+    /// reference disables burns and blocks re-enabling them.
+    function test_buyback_noReference_disablesAndBlocksBurn() public {
+        vm.startPrank(owner);
+        fbr.setOrryPriceReference(IOrryPriceReference(address(0)));
+        assertFalse(fbr.burnEnabled());
+        vm.expectRevert(FeeBurnRouter.PriceReferenceRequired.selector);
+        fbr.enableBurn(3000, 60, address(0));
+        vm.stopPrank();
         _pushFee(address(usdg), 1_000e6, IFeeBurnRouter.FeeSource.SWAP);
-        vm.expectRevert(FeeBurnRouter.MinOrryOutRequired.selector);
-        fbr.executeBuybackAndBurn(0);
+        vm.expectRevert(FeeBurnRouter.BurnDisabled.selector);
+        fbr.executeBuybackAndBurn(type(uint256).max);
+        vm.expectRevert(FeeBurnRouter.PriceReferenceRequired.selector);
+        fbr.requiredOrryOut(1_000e6, 1);
     }
 
     function test_buyback_callerMinOut_enforced() public {
@@ -275,8 +285,7 @@ contract FeeBurnRouterTest is FeeBurnFixture {
     }
 
     function test_buyback_reference_zero_reverts() public {
-        vm.prank(owner);
-        fbr.setOrryPriceReference(priceRef);
+        priceRef.set(0);
         _pushFee(address(usdg), 1_000e6, IFeeBurnRouter.FeeSource.SWAP);
         vm.expectRevert(FeeBurnRouter.InvalidReferencePrice.selector);
         fbr.executeBuybackAndBurn(1);

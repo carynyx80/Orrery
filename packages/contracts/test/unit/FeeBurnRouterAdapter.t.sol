@@ -70,8 +70,12 @@ contract FeeBurnRouterAdapterTest is FeeBurnFixture {
     function test_adapter_enablesBurnWithoutPool() public {
         FeeBurnRouter f = new FeeBurnRouter(manager, address(usdg), address(orry), fbr.priceOracle(), owner);
         assertFalse(f.burnEnabled());
-        vm.prank(owner);
+        vm.startPrank(owner);
+        vm.expectRevert(FeeBurnRouter.PriceReferenceRequired.selector);
         f.setBuybackAdapter(adapter);
+        f.setOrryPriceReference(priceRef);
+        f.setBuybackAdapter(adapter);
+        vm.stopPrank();
         assertTrue(f.burnEnabled());
         vm.prank(owner);
         f.setBuybackAdapter(IOrryBuybackAdapter(address(0)));
@@ -92,6 +96,20 @@ contract FeeBurnRouterAdapterTest is FeeBurnFixture {
         assertEq(usdg.allowance(address(fbr), address(adapter)), 0);
         assertEq(orry.balanceOf(address(fbr)), 0);
         assertEq(fbr.cumulativeOrryBurned(), burned);
+    }
+
+    function test_adapter_referenceFloorBlocksSandwich() public {
+        // Reference says 100 ORRY per USDG; an adapter (or manipulated pool) paying 50 is rejected even when the
+        // caller passes minOrryOut = 1.
+        priceRef.set(100e18);
+        vm.prank(owner);
+        fbr.setBuybackAdapter(adapter);
+        adapter.setRate(0.5e14);
+        _push(1_000e6);
+        vm.expectRevert();
+        fbr.executeBuybackAndBurn(1);
+        adapter.setRate(1e14);
+        fbr.executeBuybackAndBurn(1);
     }
 
     function test_adapter_minOutEnforced() public {
@@ -129,7 +147,8 @@ contract FeeBurnRouterAdapterTest is FeeBurnFixture {
         fbr.setBuybackAdapter(adapter);
         adapter.setRate(0);
         _push(1_000e6);
-        vm.expectRevert(abi.encodeWithSelector(FeeBurnRouter.InsufficientOrryOut.selector, 0, 1));
+        uint256 floor = fbr.requiredOrryOut(995e6, 1);
+        vm.expectRevert(abi.encodeWithSelector(FeeBurnRouter.InsufficientOrryOut.selector, 0, floor));
         fbr.executeBuybackAndBurn(1);
     }
 }
