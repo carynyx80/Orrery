@@ -1,15 +1,20 @@
-import { COLLATERAL_RISK, TOKENS, feedForAsset, type RbhToken } from "@orrery/shared";
+import {
+  COLLATERAL_RISK,
+  FeeSource,
+  TOKENS,
+  feeBurnRouterAbi,
+  feedForAsset,
+  orreryCreditAbi,
+  orreryLPCreditAbi,
+  orreryPriceOracleAbi,
+  orreryRewardsDistributorAbi,
+  orreryVaultAbi,
+  tokenByAddress,
+  type RbhToken,
+} from "@orrery/shared";
 import type { PublicClient } from "viem";
 import type { ContractMap } from "./deployments.js";
-import {
-  chainlinkAggregatorAbi,
-  creditViewAbi,
-  erc8056Abi,
-  feeBurnRouterViewAbi,
-  priceOracleViewAbi,
-  rewardsDistributorViewAbi,
-  vaultViewAbi,
-} from "./viewAbis.js";
+import { chainlinkAggregatorAbi, erc8056Abi } from "./viewAbis.js";
 
 const WAD = 10n ** 18n;
 const CHAINLINK_TO_WAD = 10n ** 10n; // all verified feeds are 8 decimals (§2.4)
@@ -49,8 +54,13 @@ export interface CollateralMarket {
 export interface VaultState {
   totalAssets: bigint;
   totalSupply: bigint;
+  /** currentTotalBorrows(): borrows including interest pending since the last accrual. */
   totalBorrows: bigint;
   reserveFactorBps: number;
+  /** On-chain rate model outputs (RAY per year) at current utilization. */
+  utilizationWad: bigint;
+  borrowRatePerYearRay: bigint;
+  supplyRatePerYearRay: bigint;
 }
 
 export interface BurnRouterState {
@@ -62,6 +72,21 @@ export interface BurnRouterState {
   lastBurnTimestamp: bigint;
   burnEnabled: boolean;
   cumulativeOrryBurned: bigint;
+  /** USDG swapped into $ORRY across all burns (post-bounty). */
+  cumulativeUsdgBurned: bigint;
+  cumulativeBountiesPaidUsdg: bigint;
+  cumulativeExternalRevenueUsdg: bigint;
+  /** previewBounty(): USDG the next executeBuybackAndBurn() would process and the caller bounty on it. */
+  nextBurnUsdgToProcess: bigint;
+  nextBurnBountyUsdg: bigint;
+  /** revenueBySource(source) per FeeSource index, in each source's accounting token raw units. */
+  revenueBySource: Record<number, bigint>;
+}
+
+export interface LpPositionState {
+  debtUsdg: bigint;
+  healthFactorWad: bigint;
+  valueUsdWad: bigint;
 }
 
 export interface CreditAccountState {
@@ -81,6 +106,10 @@ export interface ChainService {
   vaultState(): Promise<VaultState | null>;
   burnRouterState(): Promise<BurnRouterState | null>;
   creditAccount(user: `0x${string}`): Promise<CreditAccountState | null>;
+  /** Live OrreryLPCredit valuation/debt for a locked LP NFT. */
+  lpPosition(tokenId: bigint): Promise<LpPositionState | null>;
+  /** OrreryLPCredit.lpValueUsdWad(tokenId) at a historical block (indexer enrichment). */
+  lpValueUsdWad(tokenId: bigint, blockNumber?: bigint): Promise<bigint | null>;
   rewardsMaxEpochAllocation(): Promise<bigint | null>;
 }
 
@@ -159,7 +188,7 @@ export class ViemChainService implements ChainService {
           try {
             const [priceWad, isStale, isIssuerPaused] = await this.client.readContract({
               address: oracle,
-              abi: priceOracleViewAbi,
+              abi: orreryPriceOracleAbi,
               functionName: "getDisplayPriceWad",
               args: [token],
             });
@@ -193,8 +222,8 @@ export class ViemChainService implements ChainService {
           try {
             base.totalDepositedRaw = await this.client.readContract({
               address: credit,
-              abi: creditViewAbi,
-              functionName: "totalCollateral",
+              abi: orreryCreditAbi,
+              functionName: "totalCollateralRaw",
               args: [token],
             });
           } catch (e) {
@@ -210,78 +239,134 @@ export class ViemChainService implements ChainService {
   async vaultState(): Promise<VaultState | null> {
     const vault = this.contracts.OrreryVault;
     if (!vault) return null;
-    const [totalAssets, totalSupply, totalBorrows, reserveFactorBps] = await Promise.all([
-      this.client.readContract({ address: vault, abi: vaultViewAbi, functionName: "totalAssets" }),
-      this.client.readContract({ address: vault, abi: vaultViewAbi, functionName: "totalSupply" }),
-      this.client.readContract({ address: vault, abi: vaultViewAbi, functionName: "totalBorrows" }),
-      this.client.readContract({ address: vault, abi: vaultViewAbi, functionName: "reserveFactorBps" }),
-    ]);
-    return { totalAssets, totalSupply, totalBorrows, reserveFactorBps: Number(reserveFactorBps) };
+    const v = { address: vault, abi: orreryVaultAbi } as const;
+    const [totalAssets, totalSupply, totalBorrows, reserveFactorBps, utilizationWad, borrowRatePerYearRay, supplyRatePerYearRay] =
+      await Promise.all([
+        this.client.readContract({ ...v, functionName: "totalAssets" }),
+        this.client.readContract({ ...v, functionName: "totalSupply" }),
+        this.client.readContract({ ...v, functionName: "currentTotalBorrows" }),
+        this.client.readContract({ ...v, functionName: "reserveFactorBps" }),
+        this.client.readContract({ ...v, functionName: "utilizationWad" }),
+        this.client.readContract({ ...v, functionName: "borrowRatePerYearRay" }),
+        this.client.readContract({ ...v, functionName: "supplyRatePerYearRay" }),
+      ]);
+    return {
+      totalAssets,
+      totalSupply,
+      totalBorrows,
+      reserveFactorBps: Number(reserveFactorBps),
+      utilizationWad,
+      borrowRatePerYearRay,
+      supplyRatePerYearRay,
+    };
   }
 
   async burnRouterState(): Promise<BurnRouterState | null> {
     const router = this.contracts.FeeBurnRouter;
     if (!router) return null;
-    const read = <F extends (typeof feeBurnRouterViewAbi)[number]["name"]>(functionName: F) =>
-      this.client.readContract({ address: router, abi: feeBurnRouterViewAbi, functionName } as never) as Promise<unknown>;
-    const [pending, threshold, cooldown, maxPerCall, bounty, last, enabled, cumulative] = await Promise.all([
-      read("pendingUsdgForBurn"),
-      read("minBurnThresholdUsdg"),
-      read("minBurnCooldown"),
-      read("maxBurnPerCallUsdg"),
-      read("callerBountyBps"),
-      read("lastBurnTimestamp"),
-      read("burnEnabled"),
-      read("cumulativeOrryBurned"),
+    const r = { address: router, abi: feeBurnRouterAbi } as const;
+    const sources = Object.values(FeeSource).filter((v): v is FeeSource => typeof v === "number");
+    const [
+      pendingUsdgForBurn,
+      minBurnThresholdUsdg,
+      minBurnCooldown,
+      maxBurnPerCallUsdg,
+      callerBountyBps,
+      lastBurnTimestamp,
+      burnEnabled,
+      cumulativeOrryBurned,
+      cumulativeUsdgBurned,
+      cumulativeBountiesPaidUsdg,
+      cumulativeExternalRevenueUsdg,
+      [nextBurnUsdgToProcess, nextBurnBountyUsdg],
+      bySource,
+    ] = await Promise.all([
+      this.client.readContract({ ...r, functionName: "pendingUsdgForBurn" }),
+      this.client.readContract({ ...r, functionName: "minBurnThresholdUsdg" }),
+      this.client.readContract({ ...r, functionName: "minBurnCooldown" }),
+      this.client.readContract({ ...r, functionName: "maxBurnPerCallUsdg" }),
+      this.client.readContract({ ...r, functionName: "callerBountyBps" }),
+      this.client.readContract({ ...r, functionName: "lastBurnTimestamp" }),
+      this.client.readContract({ ...r, functionName: "burnEnabled" }),
+      this.client.readContract({ ...r, functionName: "cumulativeOrryBurned" }),
+      this.client.readContract({ ...r, functionName: "cumulativeUsdgBurned" }),
+      this.client.readContract({ ...r, functionName: "cumulativeBountiesPaidUsdg" }),
+      this.client.readContract({ ...r, functionName: "cumulativeExternalRevenueUsdg" }),
+      this.client.readContract({ ...r, functionName: "previewBounty" }),
+      Promise.all(sources.map((src) => this.client.readContract({ ...r, functionName: "revenueBySource", args: [src] }))),
     ]);
     return {
-      pendingUsdgForBurn: pending as bigint,
-      minBurnThresholdUsdg: threshold as bigint,
-      minBurnCooldown: cooldown as bigint,
-      maxBurnPerCallUsdg: maxPerCall as bigint,
-      callerBountyBps: bounty as bigint,
-      lastBurnTimestamp: last as bigint,
-      burnEnabled: enabled as boolean,
-      cumulativeOrryBurned: cumulative as bigint,
+      pendingUsdgForBurn,
+      minBurnThresholdUsdg,
+      minBurnCooldown,
+      maxBurnPerCallUsdg,
+      callerBountyBps,
+      lastBurnTimestamp,
+      burnEnabled,
+      cumulativeOrryBurned,
+      cumulativeUsdgBurned,
+      cumulativeBountiesPaidUsdg,
+      cumulativeExternalRevenueUsdg,
+      nextBurnUsdgToProcess,
+      nextBurnBountyUsdg,
+      revenueBySource: Object.fromEntries(sources.map((src, i) => [src, bySource[i]!])),
     };
   }
 
   async creditAccount(user: `0x${string}`): Promise<CreditAccountState | null> {
     const credit = this.contracts.OrreryCredit;
     if (!credit) return null;
-    const tokens = creditCollateralTokens();
-    const balances = await Promise.all(
-      tokens.map((t) =>
-        this.client.readContract({
-          address: credit,
-          abi: creditViewAbi,
-          functionName: "collateralBalanceOf",
-          args: [user, t.address],
-        }),
-      ),
-    );
-    const [scaledDebt, debtUsdg, healthFactorWad] = await Promise.all([
-      this.client.readContract({ address: credit, abi: creditViewAbi, functionName: "scaledDebtOf", args: [user] }),
-      this.client.readContract({ address: credit, abi: creditViewAbi, functionName: "debtOf", args: [user] }),
-      this.client.readContract({ address: credit, abi: creditViewAbi, functionName: "healthFactorWad", args: [user] }),
+    const c = { address: credit, abi: orreryCreditAbi } as const;
+    const [[tokens, amounts], scaledDebt, debtUsdg, healthFactorWad] = await Promise.all([
+      this.client.readContract({ ...c, functionName: "accountCollateral", args: [user] }),
+      this.client.readContract({ ...c, functionName: "scaledDebtOf", args: [user] }),
+      this.client.readContract({ ...c, functionName: "debtOf", args: [user] }),
+      this.client.readContract({ ...c, functionName: "healthFactorWad", args: [user] }),
     ]);
     return {
-      collateral: tokens.map((t, i) => ({
-        symbol: t.symbol,
-        token: t.address.toLowerCase() as `0x${string}`,
-        decimals: t.decimals,
-        balanceRaw: balances[i]!,
-      })),
+      collateral: tokens.map((token, i) => {
+        const meta = tokenByAddress(token);
+        return {
+          symbol: meta?.symbol ?? token.toLowerCase(),
+          token: token.toLowerCase() as `0x${string}`,
+          decimals: meta?.decimals ?? 18,
+          balanceRaw: amounts[i] ?? 0n,
+        };
+      }),
       scaledDebt,
       debtUsdg,
       healthFactorWad,
     };
   }
 
+  async lpPosition(tokenId: bigint): Promise<LpPositionState | null> {
+    const lp = this.contracts.OrreryLPCredit;
+    if (!lp) return null;
+    const l = { address: lp, abi: orreryLPCreditAbi } as const;
+    const [debtUsdg, healthFactorWad, valueUsdWad] = await Promise.all([
+      this.client.readContract({ ...l, functionName: "debtOf", args: [tokenId] }),
+      this.client.readContract({ ...l, functionName: "healthFactorWad", args: [tokenId] }),
+      this.client.readContract({ ...l, functionName: "lpValueUsdWad", args: [tokenId] }),
+    ]);
+    return { debtUsdg, healthFactorWad, valueUsdWad };
+  }
+
+  async lpValueUsdWad(tokenId: bigint, blockNumber?: bigint): Promise<bigint | null> {
+    const lp = this.contracts.OrreryLPCredit;
+    if (!lp) return null;
+    return this.client.readContract({
+      address: lp,
+      abi: orreryLPCreditAbi,
+      functionName: "lpValueUsdWad",
+      args: [tokenId],
+      ...(blockNumber !== undefined ? { blockNumber } : {}),
+    });
+  }
+
   async rewardsMaxEpochAllocation(): Promise<bigint | null> {
     const dist = this.contracts.OrreryRewardsDistributor;
     if (!dist) return null;
-    return this.client.readContract({ address: dist, abi: rewardsDistributorViewAbi, functionName: "maxEpochAllocation" });
+    return this.client.readContract({ address: dist, abi: orreryRewardsDistributorAbi, functionName: "maxEpochAllocation" });
   }
 }
 

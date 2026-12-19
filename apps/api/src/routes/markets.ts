@@ -1,7 +1,7 @@
 import { ok } from "../lib/envelope.js";
 import { unavailable } from "../lib/errors.js";
 import { formatScaled } from "../lib/serialize.js";
-import { vaultRates } from "../services/rates.js";
+import { vaultRatesFromChain } from "../services/rates.js";
 import { perpsVolumeFromBuilderFeesE6, sumEventUsdE6 } from "../services/volume.js";
 import type { ZApp } from "./types.js";
 
@@ -25,7 +25,7 @@ export async function marketsRoutes(app: ZApp): Promise<void> {
         sumEventUsdE6(db, chain.contracts.OrreryOTC, "OtcDealFilled", since),
         perpsVolumeFromBuilderFeesE6(db, since),
       ]);
-      const rates = vault ? vaultRates(vault.totalAssets, vault.totalBorrows, vault.reserveFactorBps) : null;
+      const rates = vault ? vaultRatesFromChain(vault) : null;
 
       return ok({
         deployed: { vault: vault !== null, feeBurnRouter: router !== null },

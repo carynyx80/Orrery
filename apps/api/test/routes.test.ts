@@ -98,4 +98,85 @@ describe.skipIf(!HAS_DB)("read endpoints (Postgres)", () => {
     expect((await get("/v1/leaderboard")).data.entries.map((e: { userAddress: string }) => e.userAddress)).toEqual([MAKER, TAKER]);
     expect((await get("/v1/leaderboard?sortBy=volume")).data.entries[0]).toMatchObject({ rank: 1, userAddress: TAKER, volumeUsd: "900.000000" });
   });
+
+  it("builds credit positions from LP credit and fixed credit events plus live LP reads", async () => {
+    const LP = "0x00000000000000000000000000000000000d0d00" as const;
+    const FIXED = "0x00000000000000000000000000000000000f0f00" as const;
+    const chain = stubChain(
+      { OrreryLPCredit: LP, OrreryFixedCredit: FIXED },
+      { lpPosition: async (id) => (id === 7n ? { debtUsdg: 5_000_000n, healthFactorWad: 2n * 10n ** 18n, valueUsdWad: 900n * 10n ** 18n } : null) },
+    );
+    const local = await buildApp({ db, chain, pricer: { usdValueE6: async () => null }, config: testConfig, runtime: { indexer: null, jobs: null }, now: () => NOW, rateLimit: false, logger: false });
+    let n = 0;
+    const event = (contract: string, eventName: string, args: Record<string, string | boolean>, usdValueE6?: string) =>
+      db.protocolEvent.create({
+        data: {
+          chainId: 4663,
+          txHash: `0x${(++n).toString(16).padStart(64, "0")}`,
+          logIndex: 0,
+          blockNumber: BigInt(n),
+          blockTime: NOW,
+          contract,
+          eventName,
+          payloadJson: { contractName: contract === LP ? "OrreryLPCredit" : "OrreryFixedCredit", args, ...(usdValueE6 ? { usdValueE6 } : {}) },
+        },
+      });
+    await event(LP, "LPLocked", { owner: MAKER, tokenId: "7", poolId: "0xab", liquidity: "1000" }, "1000000000");
+    await event(LP, "LPLiquidated", { liquidator: TAKER, owner: MAKER, tokenId: "7", repaidUsdg: "1", liquidityRemoved: "400", amount0: "0", amount1: "0" });
+    await event(LP, "LPLocked", { owner: MAKER, tokenId: "8", poolId: "0xab", liquidity: "5" });
+    await event(LP, "LPUnlocked", { owner: MAKER, tokenId: "8" });
+    await event(FIXED, "LenderOfferCreated", { offerId: "1", lender: TAKER, collateralToken: WETH, principalUsdg: "100000000", aprBps: "800", durationSeconds: "2592000", collateralAmountRaw: "1", expiry: "0" });
+    await event(FIXED, "FixedLoanStarted", { loanId: "1", lender: TAKER, borrower: MAKER, fromOffer: true, sourceId: "1", principalUsdg: "100000000", interestUsdg: "657534", collateralToken: WETH, collateralAmountRaw: "1", maturity: "1800000000" });
+    await event(FIXED, "FixedLoanStarted", { loanId: "2", lender: TAKER, borrower: MAKER, fromOffer: false, sourceId: "9", principalUsdg: "1", interestUsdg: "0", collateralToken: WETH, collateralAmountRaw: "1", maturity: "1800000000" });
+    await event(FIXED, "FixedLoanRepaid", { loanId: "2", payer: MAKER, borrower: MAKER, principalUsdg: "1", interestUsdg: "0", lenderInterestUsdg: "0", protocolFeeUsdg: "0" });
+
+    const res = (await local.inject({ method: "GET", url: `/v1/credit/positions/${MAKER}` })).json() as { data: Record<string, any> };
+    await local.close();
+    expect(res.data.lpPositions).toEqual([
+      expect.objectContaining({
+        tokenId: "7",
+        liquidity: "600",
+        valueUsdE6AtLock: "1000000000",
+        live: { debtUsdgRaw: "5000000", healthFactorWad: "2000000000000000000", valueUsdWad: "900000000000000000000" },
+      }),
+    ]);
+    expect(res.data.fixedLoans).toEqual([
+      expect.objectContaining({ loanId: "1", role: "borrower", aprBps: 800, durationSeconds: 2592000, interestUsdgRaw: "657534", status: "active" }),
+      expect.objectContaining({ loanId: "2", aprBps: null, status: "repaid" }),
+    ]);
+  });
+
+  it("prefers FeeBurnRouter getters (previewBounty, cumulative totals, revenueBySource) once deployed", async () => {
+    const chain = stubChain(
+      { FeeBurnRouter: "0x00000000000000000000000000000000000e0e00" },
+      {
+        burnRouterState: async () => ({
+          pendingUsdgForBurn: 2_000_000_000n,
+          minBurnThresholdUsdg: 1_000_000_000n,
+          minBurnCooldown: 3600n,
+          maxBurnPerCallUsdg: 1_500_000_000n,
+          callerBountyBps: 50n,
+          lastBurnTimestamp: 0n,
+          burnEnabled: true,
+          cumulativeOrryBurned: 77n,
+          cumulativeUsdgBurned: 995n,
+          cumulativeBountiesPaidUsdg: 5n,
+          cumulativeExternalRevenueUsdg: 400n,
+          nextBurnUsdgToProcess: 1_500_000_000n,
+          nextBurnBountyUsdg: 7_500_000n,
+          revenueBySource: { 0: 400n, 1: 600n, 2: 0n, 3: 0n, 4: 0n },
+        }),
+      },
+    );
+    const local = await buildApp({ db, chain, pricer: { usdValueE6: async () => null }, config: testConfig, runtime: { indexer: null, jobs: null }, now: () => NOW, rateLimit: false, logger: false });
+    const res = (await local.inject({ method: "GET", url: "/v1/burns/ledger" })).json() as { data: Record<string, any> };
+    await local.close();
+    expect(res.data).toMatchObject({
+      deployed: true,
+      burnEnabled: true,
+      cumulative: { usdgSpentRaw: "995", orryBurnedRaw: "77", bountiesPaidUsdgRaw: "5", externalRevenueUsdgRaw: "400", source: "on-chain" },
+      pending: { thresholdMet: true, nextBurnUsdgToProcessRaw: "1500000000", estimatedBountyUsdgRaw: "7500000", paramsSource: "on-chain" },
+    });
+    expect(res.data.revenueBySource.find((r: { source: string }) => r.source === "SWAP")).toMatchObject({ onChainUsdgRaw: "600" });
+  });
 });

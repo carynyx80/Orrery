@@ -36,7 +36,7 @@ export function integrateBalances(changes: BalanceChange[], startSec: number, en
   return acc;
 }
 
-interface EventRow {
+export interface EventRow {
   eventName: string;
   blockTime: Date;
   payload: EventPayload;
@@ -60,18 +60,33 @@ async function loadEvents(db: PrismaClient, contract: string | undefined, names:
 
 const big = (v: unknown) => BigInt(String(v ?? "0"));
 const sec = (d: Date) => Math.floor(d.getTime() / 1000);
-const WAD_TO_E6 = 10n ** 12n;
+const RAY = 10n ** 27n;
 
-/** Credit borrow principal changes per borrower (USDG raw == 6-decimal USD at par). */
+/** OrreryCredit debt = ceil(scaledDebt * borrowIndex / RAY), as the contract computes it. */
+const debtFromScaled = (scaled: bigint, index: bigint) => (scaled * index + RAY - 1n) / RAY;
+
+/** OrreryCredit events that change a borrower's debt. */
+export const CREDIT_DEBT_EVENTS = ["Borrowed", "Repaid", "BadDebtRealized"] as const;
+
+/**
+ * OrreryCredit debt per borrower in USDG raw (6-decimal USD at par), including accrued interest
+ * at each event. Borrowed and Repaid carry the account's new scaled debt and the vault borrow
+ * index, so the balance is reset to the exact on-chain debt; BorrowedAndSwapped emits Borrowed,
+ * and a liquidation emits Repaid before Liquidated, so neither is counted twice.
+ * BadDebtRealized zeroes the residual.
+ */
 export function creditDebtChanges(rows: EventRow[]): BalanceChange[] {
   const out: BalanceChange[] = [];
   for (const r of rows) {
     const a = r.payload.args;
     const t = sec(r.blockTime);
-    if (r.eventName === "Borrowed") out.push({ timeSec: t, user: String(a.user), delta: big(a.usdgAmount) });
-    else if (r.eventName === "Repaid") out.push({ timeSec: t, user: String(a.borrower), delta: -big(a.usdgAmount) });
-    else if (r.eventName === "Liquidated") out.push({ timeSec: t, user: String(a.borrower), delta: -big(a.repaidUsdg) });
-    else if (r.eventName === "BadDebtRealized") out.push({ timeSec: t, user: String(a.borrower), delta: 0n, set: 0n });
+    if (r.eventName === "Borrowed") {
+      out.push({ timeSec: t, user: String(a.user), delta: 0n, set: debtFromScaled(big(a.newScaledDebt), big(a.borrowIndex)) });
+    } else if (r.eventName === "Repaid") {
+      out.push({ timeSec: t, user: String(a.borrower), delta: 0n, set: debtFromScaled(big(a.newScaledDebt), big(a.borrowIndex)) });
+    } else if (r.eventName === "BadDebtRealized") {
+      out.push({ timeSec: t, user: String(a.borrower), delta: 0n, set: 0n });
+    }
   }
   return out;
 }
@@ -88,19 +103,36 @@ export function vaultPrincipalChanges(rows: EventRow[]): BalanceChange[] {
   return out;
 }
 
-/** LP NFT collateral value per owner, valued at lock time (USD WAD -> 6-decimal USD). */
+/** OrreryLPCredit events that change locked LP collateral. */
+export const LP_COLLATERAL_EVENTS = ["LPLocked", "LPLiquidated", "LPUnlocked"] as const;
+
+/**
+ * LP NFT collateral value per owner in 6-decimal USD. Each position is valued at its lock block
+ * (OrreryLPCredit.lpValueUsdWad, stored by the indexer as the LPLocked payload's usdValueE6);
+ * a liquidation removes value pro rata to liquidityRemoved / liquidity, and LPUnlocked removes
+ * the rest. Positions whose lock-time valuation is unavailable earn no LP points.
+ */
 export function lpCollateralChanges(rows: EventRow[]): BalanceChange[] {
   const out: BalanceChange[] = [];
-  const locked = new Map<string, { owner: string; valueE6: bigint }>();
+  const locked = new Map<string, { owner: string; valueE6: bigint; liquidity: bigint }>();
   for (const r of rows) {
     const a = r.payload.args;
     const t = sec(r.blockTime);
     const tokenId = String(a.tokenId);
-    if (r.eventName === "LPCollateralLocked") {
-      const valueE6 = big(a.valueUsdWad) / WAD_TO_E6;
-      locked.set(tokenId, { owner: String(a.owner), valueE6 });
+    if (r.eventName === "LPLocked") {
+      if (r.payload.usdValueE6 == null) continue;
+      const valueE6 = BigInt(r.payload.usdValueE6);
+      locked.set(tokenId, { owner: String(a.owner), valueE6, liquidity: big(a.liquidity) });
       out.push({ timeSec: t, user: String(a.owner), delta: valueE6 });
-    } else if (r.eventName === "LPCollateralUnlocked") {
+    } else if (r.eventName === "LPLiquidated") {
+      const pos = locked.get(tokenId);
+      if (!pos) continue;
+      const removed = big(a.liquidityRemoved);
+      const cut = pos.liquidity === 0n || removed >= pos.liquidity ? pos.valueE6 : (pos.valueE6 * removed) / pos.liquidity;
+      pos.valueE6 -= cut;
+      pos.liquidity = removed >= pos.liquidity ? 0n : pos.liquidity - removed;
+      out.push({ timeSec: t, user: pos.owner, delta: -cut });
+    } else if (r.eventName === "LPUnlocked") {
       const pos = locked.get(tokenId);
       if (pos) {
         out.push({ timeSec: t, user: pos.owner, delta: -pos.valueE6 });
@@ -152,13 +184,13 @@ export async function gatherEpochActivity(deps: GatherDeps, start: Date, end: Da
   const startSec = sec(start);
   const endSec = sec(end);
   const credit = integrateBalances(
-    creditDebtChanges(await loadEvents(db, contracts.OrreryCredit, ["Borrowed", "Repaid", "Liquidated", "BadDebtRealized"], end)),
+    creditDebtChanges(await loadEvents(db, contracts.OrreryCredit, [...CREDIT_DEBT_EVENTS], end)),
     startSec,
     endSec,
   );
   const earn = integrateBalances(vaultPrincipalChanges(await loadEvents(db, contracts.OrreryVault, ["Deposit", "Withdraw"], end)), startSec, endSec);
   const lp = integrateBalances(
-    lpCollateralChanges(await loadEvents(db, contracts.OrreryLPCredit, ["LPCollateralLocked", "LPCollateralUnlocked"], end)),
+    lpCollateralChanges(await loadEvents(db, contracts.OrreryLPCredit, [...LP_COLLATERAL_EVENTS], end)),
     startSec,
     endSec,
   );
