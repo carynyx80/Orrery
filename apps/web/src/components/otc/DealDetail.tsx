@@ -2,22 +2,20 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useAccount } from "wagmi";
+import { useAccount, useReadContract } from "wagmi";
 import { zeroAddress, isAddress } from "viem";
-import { PARAMS } from "@orrery/shared";
 import { Badge, Button, Card, EmptyState, ErrorState, NetworkGate, NotDeployed, Skeleton } from "@/components/ui";
 import { AmountField, ConnectPrompt, PageHeader, Row } from "@/components/trade/fields";
 import { TxStatus } from "@/components/trade/TxStatus";
 import { useOtcDeal, otcSource } from "@/hooks/trade/useOtc";
 import { useRbhBalances } from "@/hooks/trade/useRbhReads";
 import { useTxFlow } from "@/hooks/trade/useTxFlow";
-import { orreryOtcAbi } from "@/lib/abis";
+import { orreryOTCAbi as orreryOtcAbi } from "@orrery/shared";
 import { orreryAddress } from "@/lib/contracts";
-import { explorerAddress } from "@/config/chains";
+import { activeChain, explorerAddress } from "@/config/chains";
 import { formatFixed, formatUnitsFixed, parseUnitsSafe } from "@/lib/format/wad";
 import { formatDate, formatDuration } from "@/lib/format/time";
 import { shortAddress } from "@/lib/format/address";
-import { ceilDiv } from "@/lib/rbh/math";
 import type { Addr } from "@/lib/rbh/tokens";
 import { PremiumTag, ReleaseCurve, dealPriceWad, dealStatus, premiumBps, tokenMeta, useOracleRate, vestingLabel } from "./otcShared";
 
@@ -42,6 +40,16 @@ export function DealDetail({ dealIdParam }: { dealIdParam: string }) {
   const tx = useTxFlow();
   const [fill, setFill] = useState("");
   const [copied, setCopied] = useState(false);
+  const fillRawEarly = q.data ? (parseUnitsSafe(fill || "0", tokenMeta(q.data.sellToken)?.decimals ?? 18) ?? 0n) : 0n;
+  // The taker approves buyToken to OrreryOTC for exactly quoteFill(...).buyAmountDue (incl. the protocol fee).
+  const quote = useReadContract({
+    address: otc,
+    abi: orreryOtcAbi,
+    functionName: "quoteFill",
+    args: dealId !== null ? [dealId, fillRawEarly] : undefined,
+    chainId: activeChain.id,
+    query: { enabled: !!otc && dealId !== null && fillRawEarly > 0n && !!q.data },
+  });
 
   const header = <PageHeader eyebrow="OTC block deal" title={valid ? `Deal #${dealIdParam}` : "Deal"}><Link href="/otc" className="text-sm text-muted hover:text-fg">← Back to OTC Desk</Link></PageHeader>;
   if (!valid) return <>{header}<EmptyState title="Invalid deal id" /></>;
@@ -62,8 +70,9 @@ export function DealDetail({ dealIdParam }: { dealIdParam: string }) {
   const isMaker = !!address && d.maker.toLowerCase() === address.toLowerCase();
   const allowed = !isPrivate || (!!address && d.allowedTaker.toLowerCase() === address.toLowerCase());
   const fillRaw = parseUnitsSafe(fill || "0", sDec) ?? 0n;
-  const due = d.totalSellAmount > 0n ? ceilDiv(fillRaw * d.totalBuyAmount, d.totalSellAmount) : 0n;
-  const fee = ceilDiv(due * BigInt(PARAMS.otcFeeBps), 10_000n);
+  const quoted = fillRaw > 0n && quote.data ? quote.data : undefined;
+  const due = quoted?.[0] ?? 0n;
+  const fee = quoted?.[1] ?? 0n;
   const buyBal = bal.balances?.find((b) => b.token.address.toLowerCase() === d.buyToken.toLowerCase())?.raw;
 
   let error: string | null = null;
@@ -73,12 +82,14 @@ export function DealDetail({ dealIdParam }: { dealIdParam: string }) {
   else if (fillRaw === 0n) error = "Enter a fill amount";
   else if (fillRaw > d.remainingSellAmount) error = "Exceeds remaining size";
   else if (fillRaw < d.minFillAmount && fillRaw !== d.remainingSellAmount) error = "Below minimum fill";
+  else if (quote.isError) error = "Could not quote this fill";
+  else if (!quoted) error = "Quoting…";
   else if (buyBal !== undefined && due > buyBal) error = `Insufficient ${bt?.symbol ?? "balance"}`;
 
   return (
     <>
       {header}
-      <div className="grid gap-5 lg:grid-cols-[1fr_380px]">
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-5">
           <Card title="Terms" action={<div className="flex gap-2">{isPrivate && <Badge tone="accent">Private invite</Badge>}<Badge tone={status === "open" ? "positive" : "neutral"}>{status}</Badge></div>}>
             <div className="grid gap-x-8 md:grid-cols-2">
@@ -117,7 +128,7 @@ export function DealDetail({ dealIdParam }: { dealIdParam: string }) {
                 <AmountField label={`Fill amount (${st?.symbol ?? "tokens"})`} value={fill} onChange={setFill} onMax={() => setFill(formatUnitsFixed(d.remainingSellAmount, sDec, sDec).replace(/,/g, ""))} hint={`Remaining ${formatUnitsFixed(d.remainingSellAmount, sDec, 4)}`} />
                 <div className="rounded-md border border-border bg-bg px-3 py-2">
                   <Row label="You pay" value={`${formatUnitsFixed(due, bDec, 6)} ${bt?.symbol ?? ""}`} />
-                  <Row label={`of which protocol fee (${(PARAMS.otcFeeBps / 100).toFixed(2)}%)`} value={`${formatUnitsFixed(fee, bDec, 6)}`} tone="muted" />
+                  <Row label="of which protocol fee (to burn)" value={`${formatUnitsFixed(fee, bDec, 6)}`} tone="muted" />
                   <Row label="You receive" value={d.cliffDuration === 0n && d.vestingDuration === 0n ? `${fill || "0"} ${st?.symbol ?? ""} now` : `${fill || "0"} ${st?.symbol ?? ""} vesting`} />
                 </div>
                 <Button

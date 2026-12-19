@@ -75,7 +75,7 @@ export function HealthSimulator() {
       {prices.isLoading ? (
         <Skeleton className="h-40 w-full" />
       ) : (
-        <div className="grid gap-5 lg:grid-cols-[1fr_280px]">
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
           <div className="space-y-3">
             {rows.map((r, idx) => (
               <div key={r.id} className="flex items-end gap-2">

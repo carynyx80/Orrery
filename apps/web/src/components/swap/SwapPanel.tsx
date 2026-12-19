@@ -11,7 +11,8 @@ import { TxStatus } from "@/components/trade/TxStatus";
 import { useTxFlow } from "@/hooks/trade/useTxFlow";
 import { useRbhBalances, useChainlinkPrices } from "@/hooks/trade/useRbhReads";
 import { useV4Quote } from "@/hooks/trade/useV4Quote";
-import { orrerySwapRouterAbi, v4HopTupleAbi } from "@/lib/abis";
+import { orrerySwapRouterAbi } from "@orrery/shared";
+import { v4HopTupleAbi } from "@/lib/abis";
 import { orreryAddress } from "@/lib/contracts";
 import { formatFixed, formatUnitsFixed, formatBps, parseUnitsSafe } from "@/lib/format/wad";
 import { rawToWad, WAD } from "@/lib/rbh/math";
@@ -87,7 +88,7 @@ export function SwapPanel() {
   }
 
   return (
-    <div className="mx-auto grid max-w-5xl gap-5 lg:grid-cols-[1fr_340px]">
+    <div className="mx-auto grid max-w-5xl gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
       <Card title="Swap · Uniswap v4 on Robinhood Chain">
         <NetworkGate>
           <div className="space-y-2">

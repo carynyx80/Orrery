@@ -3,8 +3,13 @@
 import { PARAMS } from "@orrery/shared";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
 import { useState } from "react";
-import { createSiweMessage, generateSiweNonce } from "viem/siwe";
-import { useAccount, useSignMessage } from "wagmi";
+import { zeroAddress } from "viem";
+import { useAccount, useReadContracts, useSignMessage } from "wagmi";
+import { orreryRewardsDistributorAbi } from "@orrery/shared";
+import { TxStatus } from "@/components/trade/TxStatus";
+import { useTxFlow } from "@/hooks/trade/useTxFlow";
+import { formatFixed } from "@/lib/format/wad";
+import { REFERRAL_CHAIN_ID, REFERRAL_CODE_RE, buildReferralMessage, generateReferralNonce, normalizeReferralCode } from "@/lib/referralMessage";
 import { PageBody, PageHeader } from "@/components/info/PageHeader";
 import { IconCheck, IconCopy } from "@/components/icons";
 import { Badge, Button, Card, EmptyState, ErrorState, NetworkGate, Skeleton } from "@/components/ui";
@@ -15,12 +20,17 @@ import { playConfirmationChime } from "@/lib/audio/orreryAudio";
 import { orreryAddress } from "@/lib/contracts";
 import { bpsPct } from "@/lib/rates";
 
+/** Points per category as decimal strings (6 dp), exactly as GET /v1/rewards/user/:address serializes them. */
+type EpochPoints = { perps: string; swap: string; credit: string; otc: string; referral: string; total: string };
+/** Shape of GET /v1/rewards/user/:address (apps/api/src/routes/rewards.ts). */
 type UserRewards = {
-  referral?: { code: string; tier: number; referredVolumeUsd: number | string } | null;
-  currentEpoch?: { epochId: number; perps: number; swapOtc: number; creditEarn: number; lpCredit: number; total: number } | null;
+  address: string;
+  currentEpoch: { epochId: number; startTime: string; endTime: string; provisional: boolean; computed: boolean; points: EpochPoints };
+  referral: { code: string | null; tier: number | null; rebateBps: number | null; totalReferredVolUsdgRaw: string; referees: number; boundToCode: string | null };
+  history: Array<{ epochId: number; points: EpochPoints; orryRewardRaw: string; merkleRoot: string | null }>;
+  claimable: Array<{ epochId: number; amountRaw: string; proof: `0x${string}`[]; leaf: string; merkleRoot: string | null; claimed: boolean }>;
+  distributorDeployed: boolean;
 };
-
-const CODE_RE = /^[A-Za-z0-9]{3,16}$/;
 
 const POINTS = [
   { label: "Perps volume (routed with the builder fee)", rate: PARAMS.points.perpsPerTen, unit: "pt / $10" },
@@ -33,8 +43,10 @@ export function RewardsView() {
   const { address } = useAccount();
   const user = useApi<UserRewards>(address ? `/v1/rewards/user/${address}` : null, { refetchInterval: 60_000 });
   const distributor = orreryAddress("OrreryRewardsDistributor");
-  const referredVolume = Number(user.data?.referral?.referredVolumeUsd ?? 0);
-  const tier = user.data?.referral?.tier ?? 1;
+  const hasCode = !!user.data?.referral.code;
+  // USDG has 6 decimals; whole-dollar precision is enough for tier progress.
+  const referredVolume = Number(BigInt(user.data?.referral.totalReferredVolUsdgRaw ?? "0") / 1_000_000n);
+  const tier = user.data?.referral.tier ?? 1;
   const nextTier = PARAMS.referralTiers.find((t) => t.minVolumeUsd > referredVolume);
   const prevMin = PARAMS.referralTiers.filter((t) => t.minVolumeUsd <= referredVolume).at(-1)?.minVolumeUsd ?? 0;
   const tierProgress = nextTier ? Math.min(100, ((referredVolume - prevMin) / (nextTier.minVolumeUsd - prevMin)) * 100) : 100;
@@ -46,14 +58,14 @@ export function RewardsView() {
       </PageHeader>
 
       <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
-        <ReferralCard existing={user.data?.referral?.code} onCreated={user.refetch} />
+        <ReferralCard existing={user.data?.referral.code ?? undefined} onCreated={user.refetch} />
 
         <Card title="Referral tiers">
           <ol className="space-y-2">
             {PARAMS.referralTiers.map((t) => (
               <li
                 key={t.tier}
-                className={`flex items-center justify-between rounded-lg border px-4 py-3 ${t.tier === tier && user.data?.referral ? "border-accent/60 bg-accent/5" : "border-border"}`}
+                className={`flex items-center justify-between rounded-lg border px-4 py-3 ${t.tier === tier && hasCode ? "border-accent/60 bg-accent/5" : "border-border"}`}
               >
                 <div>
                   <div className="text-sm font-medium text-fg">Tier {t.tier}</div>
@@ -63,7 +75,7 @@ export function RewardsView() {
               </li>
             ))}
           </ol>
-          {user.data?.referral && (
+          {hasCode && (
             <div className="mt-4">
               <div className="flex justify-between text-xs text-muted">
                 <span>Referred volume ${referredVolume.toLocaleString("en-US")}</span>
@@ -106,38 +118,108 @@ export function RewardsView() {
             </div>
           ) : user.error ? (
             <ErrorState message="Could not load your rewards." onRetry={user.refetch} />
-          ) : !user.data?.currentEpoch ? (
+          ) : !user.data ? (
             <EmptyState title="0 points this epoch" body="Trade, swap, borrow, lend or fill OTC blocks to earn points." />
           ) : (
-            <dl className="grid grid-cols-2 gap-4">
-              {[
-                ["Perps", user.data.currentEpoch.perps],
-                ["Swap & OTC", user.data.currentEpoch.swapOtc],
-                ["Credit & Earn", user.data.currentEpoch.creditEarn],
-                ["LP credit", user.data.currentEpoch.lpCredit],
-              ].map(([k, v]) => (
-                <div key={k as string}>
-                  <dt className="text-xs uppercase tracking-wider text-muted">{k}</dt>
-                  <dd className="font-mono-num mt-1 text-lg text-fg">{Number(v).toLocaleString("en-US", { maximumFractionDigits: 1 })}</dd>
+            <>
+              {!user.data.currentEpoch.computed && <p className="mb-3 text-xs text-muted">The indexer has not computed live points for epoch {user.data.currentEpoch.epochId} yet.</p>}
+              <dl className="grid grid-cols-2 gap-4">
+                {(
+                  [
+                    ["Perps", user.data.currentEpoch.points.perps],
+                    ["Swap", user.data.currentEpoch.points.swap],
+                    ["Credit & Earn", user.data.currentEpoch.points.credit],
+                    ["OTC", user.data.currentEpoch.points.otc],
+                    ["Referral", user.data.currentEpoch.points.referral],
+                  ] as const
+                ).map(([k, v]) => (
+                  <div key={k}>
+                    <dt className="text-xs uppercase tracking-wider text-muted">{k}</dt>
+                    <dd className="font-mono-num mt-1 text-lg text-fg">{Number(v).toLocaleString("en-US", { maximumFractionDigits: 1 })}</dd>
+                  </div>
+                ))}
+                <div className="col-span-2 border-t border-border pt-3">
+                  <dt className="text-xs uppercase tracking-wider text-muted">Epoch {user.data.currentEpoch.epochId} total (provisional)</dt>
+                  <dd className="font-mono-num mt-1 text-2xl text-fg">{Number(user.data.currentEpoch.points.total).toLocaleString("en-US", { maximumFractionDigits: 1 })}</dd>
                 </div>
-              ))}
-              <div className="col-span-2 border-t border-border pt-3">
-                <dt className="text-xs uppercase tracking-wider text-muted">Epoch {user.data.currentEpoch.epochId} total</dt>
-                <dd className="font-mono-num mt-1 text-2xl text-fg">{user.data.currentEpoch.total.toLocaleString("en-US", { maximumFractionDigits: 1 })}</dd>
-              </div>
-            </dl>
+              </dl>
+            </>
           )}
           <div className="mt-5 border-t border-border pt-4">
-            <Button className="w-full" disabled aria-describedby="claim-reason">
-              Claim {BRAND.ticker}
-            </Button>
-            <p id="claim-reason" className="mt-2 text-xs text-muted">
-              {distributor ? "No claimable epochs for this wallet yet." : `${BRAND.ticker} rewards claims open in Stage 3 when OrreryRewardsDistributor is deployed.`}
-            </p>
+            <ClaimRewards distributor={distributor} claimable={user.data?.claimable ?? []} onClaimed={user.refetch} />
           </div>
         </Card>
       </div>
     </PageBody>
+  );
+}
+
+/** Claims published epochs: OrreryRewardsDistributor.claim(epochId, amount, proof) with proofs from the API. */
+function ClaimRewards({ distributor, claimable, onClaimed }: { distributor: `0x${string}` | undefined; claimable: UserRewards["claimable"]; onClaimed: () => void }) {
+  const { address } = useAccount();
+  const tx = useTxFlow();
+  // The API's `claimed` flag comes from indexed events; confirm against the contract so a just-landed claim is hidden.
+  const onchain = useReadContracts({
+    contracts: claimable.map((c) => ({ address: distributor, abi: orreryRewardsDistributorAbi, functionName: "isClaimed" as const, args: [BigInt(c.epochId), address ?? zeroAddress] as const, chainId: activeChain.id })),
+    query: { enabled: !!distributor && !!address && claimable.length > 0 },
+  });
+  const open = claimable.filter((c, i) => !c.claimed && !(onchain.data?.[i]?.status === "success" && onchain.data[i]!.result === true));
+
+  if (!distributor) {
+    return (
+      <>
+        <Button className="w-full" disabled aria-describedby="claim-reason">
+          Claim {BRAND.ticker}
+        </Button>
+        <p id="claim-reason" className="mt-2 text-xs text-muted">
+          {BRAND.ticker} rewards claims open in Stage 3 when OrreryRewardsDistributor is deployed.
+        </p>
+      </>
+    );
+  }
+  if (open.length === 0) {
+    return (
+      <>
+        <Button className="w-full" disabled aria-describedby="claim-reason">
+          Claim {BRAND.ticker}
+        </Button>
+        <p id="claim-reason" className="mt-2 text-xs text-muted">
+          {address ? "No claimable epochs for this wallet yet." : "Connect a wallet to see claimable epochs."}
+        </p>
+      </>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      {open.map((c) => (
+        <div key={c.epochId} className="flex items-center justify-between gap-3 rounded-md border border-border bg-bg px-3 py-2">
+          <div className="text-sm">
+            <div className="text-fg">Epoch {c.epochId}</div>
+            <div className="font-mono-num text-xs text-muted">
+              {formatFixed(BigInt(c.amountRaw), 18, 4)} {BRAND.tokenSymbol}
+            </div>
+          </div>
+          <NetworkGate>
+            <Button
+              disabled={tx.busy}
+              onClick={() =>
+                void tx
+                  .run({ address: distributor, abi: orreryRewardsDistributorAbi, functionName: "claim", args: [BigInt(c.epochId), BigInt(c.amountRaw), c.proof], label: `Claim epoch ${c.epochId}` })
+                  .then((ok) => {
+                    if (ok) {
+                      void onchain.refetch();
+                      onClaimed();
+                    }
+                  })
+              }
+            >
+              Claim
+            </Button>
+          </NetworkGate>
+        </div>
+      ))}
+      <TxStatus state={tx.state} onDismiss={tx.reset} />
+    </div>
   );
 }
 
@@ -153,27 +235,22 @@ function ReferralCard({ existing, onCreated }: { existing?: string; onCreated: (
 
   const active = created ?? existing;
   const link = active ? `https://${BRAND.domain}/?ref=${active}` : null;
-  const valid = CODE_RE.test(code);
+  const valid = REFERRAL_CODE_RE.test(normalizeReferralCode(code));
 
   async function submit() {
     if (!address || !valid) return;
     setError(null);
     try {
       setStatus("signing");
-      const message = createSiweMessage({
-        domain: typeof window !== "undefined" ? window.location.host : BRAND.domain,
-        uri: typeof window !== "undefined" ? window.location.origin : `https://${BRAND.domain}`,
-        address,
-        chainId: activeChain.id,
-        nonce: generateSiweNonce(),
-        version: "1",
-        statement: `Create ${BRAND.name} referral code ${code}`,
-        issuedAt: new Date(),
-      });
+      // Byte-identical to the API verifier (apps/api/src/auth/referralMessage.ts); see src/lib/referralMessage.ts.
+      const normalized = normalizeReferralCode(code);
+      const nonce = generateReferralNonce();
+      const issuedAt = new Date().toISOString();
+      const message = buildReferralMessage({ action: "create", code: normalized, address, nonce, issuedAt, chainId: REFERRAL_CHAIN_ID });
       const signature = await signMessageAsync({ message });
       setStatus("submitting");
-      await apiFetch("/v1/referrals/create", { method: "POST", body: JSON.stringify({ address, code, message, signature }) });
-      setCreated(code);
+      await apiFetch("/v1/referrals/create", { method: "POST", body: JSON.stringify({ address: address.toLowerCase(), code: normalized, nonce, issuedAt, message, signature }) });
+      setCreated(normalized);
       setStatus("done");
       playConfirmationChime();
       onCreated();
@@ -242,7 +319,7 @@ function ReferralCard({ existing, onCreated }: { existing?: string; onCreated: (
           <p className="text-xs text-muted" role="status">
             {!configured
               ? "Referral creation needs the Orrery API, which is not configured for this deployment."
-              : "You sign a gas-free Sign-In with Ethereum message; no transaction is sent."}
+              : "You sign a gas-free text message (EIP-191) that the API verifies; no transaction is sent."}
           </p>
           {error && (
             <p className="text-xs text-negative" role="alert">

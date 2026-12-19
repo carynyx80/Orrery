@@ -1,18 +1,19 @@
 "use client";
 
-import { FeeSource, PARAMS } from "@orrery/shared";
+import { FeeSource, PARAMS, UNISWAP_V4 } from "@orrery/shared";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect } from "react";
 import { useAccount, usePublicClient, useReadContracts, useWaitForTransactionReceipt, useWriteContract } from "wagmi";
 import { zeroAddress } from "viem";
+import { v4QuoterAbi } from "@/lib/abis";
 import { PageBody, PageHeader } from "@/components/info/PageHeader";
 import { Badge, Button, Card, EmptyState, ErrorState, NetworkGate, Skeleton, Stat, cx } from "@/components/ui";
 import { BRAND } from "@/config/brand";
 import { activeChain, explorerAddress, explorerTx } from "@/config/chains";
 import { useApi } from "@/hooks/useApi";
 import { useNow } from "@/hooks/useNow";
-import { feeBurnRouterAbi } from "@/lib/abi/feeBurnRouter";
+import { feeBurnRouterAbi } from "@orrery/shared";
 import { playConfirmationChime, playMechanicalTick } from "@/lib/audio/orreryAudio";
 import { orreryAddress } from "@/lib/contracts";
 import { FACTS } from "@/lib/facts";
@@ -44,11 +45,10 @@ function useRouterState(router: `0x${string}` | undefined) {
       { ...r, functionName: "minBurnThresholdUsdg" },
       { ...r, functionName: "minBurnCooldown" },
       { ...r, functionName: "lastBurnTimestamp" },
-      { ...r, functionName: "maxBurnPerCallUsdg" },
-      { ...r, functionName: "callerBountyBps" },
       { ...r, functionName: "cumulativeUsdgBurned" },
       { ...r, functionName: "cumulativeOrryBurned" },
       { ...r, functionName: "cumulativeBountiesPaidUsdg" },
+      { ...r, functionName: "previewBounty" },
     ],
     query: { enabled: !!router, refetchInterval: 15_000 },
   });
@@ -66,6 +66,67 @@ function useRouterState(router: `0x${string}` | undefined) {
       await Promise.all([scalars.refetch(), revenue.refetch()]);
     },
   };
+}
+
+interface BurnQuote {
+  usdgToSwap: bigint;
+  quotedOrryOut: bigint;
+  slippageBps: bigint;
+  minOrryOut: bigint;
+  /** requiredOrryOut(usdgToSwap, minOrryOut): the floor the contract will enforce (max of ours and its TWAP floor). */
+  enforcedFloor: bigint | null;
+  hasPriceReference: boolean;
+}
+
+/**
+ * executeBuybackAndBurn(minOrryOut) reverts with MinOrryOutRequired when no $ORRY price reference is configured,
+ * so the caller must bring its own floor. We quote the exact USDG amount the next burn will swap
+ * (previewBounty: usdgToProcess - bounty) through the router's ORRY/USDG burn pool (burnPoolKey) on the Uniswap
+ * V4Quoter, then subtract the router's own maxBurnSlippageBps.
+ */
+function useBurnQuote(router: `0x${string}` | undefined, ready: boolean) {
+  const client = usePublicClient({ chainId: activeChain.id });
+  return useQuery({
+    queryKey: ["burn-quote", router],
+    enabled: !!router && !!client && ready,
+    refetchInterval: 15_000,
+    retry: 1,
+    queryFn: async (): Promise<BurnQuote> => {
+      const r = { address: router!, abi: feeBurnRouterAbi } as const;
+      const [preview, pool, slippageBps, usdgAddr, ref] = await client!.multicall({
+        allowFailure: false,
+        contracts: [
+          { ...r, functionName: "previewBounty" },
+          { ...r, functionName: "burnPoolKey" },
+          { ...r, functionName: "maxBurnSlippageBps" },
+          { ...r, functionName: "usdg" },
+          { ...r, functionName: "orryPriceReference" },
+        ],
+      });
+      const [usdgToProcess, bountyUsdg] = preview;
+      const [key, exists] = pool;
+      if (!exists) throw new Error("The ORRY/USDG burn pool is not configured on FeeBurnRouter.");
+      const usdgToSwap = usdgToProcess - bountyUsdg;
+      if (usdgToSwap === 0n) throw new Error("Nothing to swap yet.");
+      const zeroForOne = key.currency0.toLowerCase() === usdgAddr.toLowerCase();
+      const { result } = await client!.simulateContract({
+        address: UNISWAP_V4.v4Quoter,
+        abi: v4QuoterAbi,
+        functionName: "quoteExactInputSingle",
+        args: [{ poolKey: key, zeroForOne, exactAmount: usdgToSwap, hookData: "0x" }],
+      });
+      const quotedOrryOut = result[0];
+      const minOrryOut = (quotedOrryOut * (10_000n - slippageBps)) / 10_000n;
+      if (minOrryOut === 0n) throw new Error("The burn pool quote is zero: the pool has no usable liquidity.");
+      let enforcedFloor: bigint | null = null;
+      try {
+        enforcedFloor = await client!.readContract({ ...r, functionName: "requiredOrryOut", args: [usdgToSwap, minOrryOut] });
+      } catch {
+        enforcedFloor = null;
+      }
+      return { usdgToSwap, quotedOrryOut, slippageBps, minOrryOut, enforcedFloor, hasPriceReference: ref !== zeroAddress };
+    },
+  });
 }
 
 export function BurnsView() {
@@ -102,18 +163,19 @@ export function BurnsView() {
   });
 
   const d = state.data;
-  const [burnEnabled, pending, threshold, cooldown, lastBurn, maxPerCall, bountyBps, cumUsdg, cumOrry, cumBounty] = d ?? [];
+  const [burnEnabled, pending, threshold, cooldown, lastBurn, cumUsdg, cumOrry, cumBounty, previewBounty] = d ?? [];
   const revenue = state.revenue;
 
   const deployed = !!router;
   const loading = deployed && state.isPending;
   const thresholdV = threshold ?? PARAMS.burn.minBurnThresholdUsdg;
   const pendingV = deployed ? pending : 0n;
-  const toProcess = pendingV !== undefined ? (pendingV < (maxPerCall ?? PARAMS.burn.maxBurnPerCallUsdg) ? pendingV : (maxPerCall ?? PARAMS.burn.maxBurnPerCallUsdg)) : 0n;
-  const bounty = (toProcess * (bountyBps ?? BigInt(PARAMS.burn.callerBountyBps))) / 10_000n;
+  const bounty = deployed ? previewBounty?.[1] : 0n;
   const cooldownEnds = lastBurn !== undefined && cooldown !== undefined ? Number(lastBurn + cooldown) : 0;
   const cooldownLeft = now && cooldownEnds > now ? cooldownEnds - now : 0;
   const progress = thresholdV > 0n && pendingV !== undefined ? Number(((pendingV > thresholdV ? thresholdV : pendingV) * 10_000n) / thresholdV) / 100 : 0;
+  const preconditionsMet = deployed && burnEnabled === true && pendingV !== undefined && pendingV >= thresholdV && cooldownLeft === 0;
+  const burnQuote = useBurnQuote(router, preconditionsMet);
   const supplyBurnedPct = cumOrry !== undefined ? Number((cumOrry * 1_000_000n) / PARAMS.token.totalSupply) / 10_000 : 0;
 
   const rows: BurnRow[] | undefined = ledger.configured ? (ledger.data?.items ?? ledger.data?.burns) : events.data;
@@ -189,8 +251,10 @@ export function BurnsView() {
                       <dd className="font-mono-num mt-0.5 text-fg">{deployed ? (cooldownLeft > 0 ? formatDuration(cooldownLeft) : "Ready") : FACTS.burnCooldown}</dd>
                     </div>
                   </dl>
+                  <BurnFloor quote={burnQuote.data} loading={burnQuote.isLoading} error={burnQuote.error} active={preconditionsMet} />
                   <ExecuteButton
                     router={router}
+                    minOrryOut={burnQuote.data?.minOrryOut}
                     reason={
                       !deployed
                         ? "FeeBurnRouter is not deployed yet. Burns activate in Stage 3 once the USDG pool is seeded."
@@ -200,7 +264,11 @@ export function BurnsView() {
                             ? `Pending balance is below the ${usdg(thresholdV)} threshold.`
                             : cooldownLeft > 0
                               ? `Cooldown active for ${formatDuration(cooldownLeft)}.`
-                              : null
+                              : burnQuote.isLoading
+                                ? "Quoting the ORRY/USDG burn pool…"
+                                : !burnQuote.data
+                                  ? `Cannot set a safe minimum ${BRAND.tokenSymbol} out: ${burnQuote.error instanceof Error ? burnQuote.error.message.split("\n")[0] : "burn pool quote unavailable"}`
+                                  : null
                     }
                     onDone={() => void state.refetch()}
                   />
@@ -300,7 +368,46 @@ function ContractLink({ address }: { address: string }) {
   );
 }
 
-function ExecuteButton({ router, reason, onDone }: { router: `0x${string}` | undefined; reason: string | null; onDone: () => void }) {
+function BurnFloor({ quote, loading, error, active }: { quote: BurnQuote | undefined; loading: boolean; error: Error | null; active: boolean }) {
+  return (
+    <div className="rounded-md border border-border bg-bg p-3 text-xs text-muted">
+      <div className="mb-1 font-semibold uppercase tracking-wider">Slippage floor (minOrryOut)</div>
+      {!active ? (
+        <p>When the burn is executable, this page quotes the exact USDG the burn will swap through FeeBurnRouter&apos;s ORRY/USDG pool on the Uniswap V4 quoter and subtracts the router&apos;s max burn slippage to set minOrryOut.</p>
+      ) : loading ? (
+        <Skeleton className="h-10 w-full" />
+      ) : quote ? (
+        <dl className="font-mono-num grid grid-cols-2 gap-x-4 gap-y-1">
+          <dt>USDG to swap</dt>
+          <dd className="text-right text-fg">{usdg(quote.usdgToSwap, 4)}</dd>
+          <dt>Pool quote</dt>
+          <dd className="text-right text-fg">{orry(quote.quotedOrryOut)}</dd>
+          <dt>Minus max slippage</dt>
+          <dd className="text-right text-fg">{(Number(quote.slippageBps) / 100).toFixed(2)}%</dd>
+          <dt>minOrryOut sent</dt>
+          <dd className="text-right text-fg">{orry(quote.minOrryOut)}</dd>
+          {quote.enforcedFloor !== null && (
+            <>
+              <dt>Floor enforced on-chain</dt>
+              <dd className="text-right text-fg">{orry(quote.enforcedFloor)}</dd>
+            </>
+          )}
+        </dl>
+      ) : (
+        <p className="text-negative">{error instanceof Error ? error.message.split("\n")[0] : "Burn pool quote unavailable."}</p>
+      )}
+      {active && quote && (
+        <p className="mt-2">
+          {quote.hasPriceReference
+            ? `The router also enforces its own time-weighted floor; the higher of the two applies.`
+            : `No ${BRAND.tokenSymbol} price reference is configured, so the router requires a non-zero minOrryOut from the caller. If the pool moves past this floor before your transaction lands, it reverts and nothing is spent.`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ExecuteButton({ router, minOrryOut, reason, onDone }: { router: `0x${string}` | undefined; minOrryOut: bigint | undefined; reason: string | null; onDone: () => void }) {
   const { isConnected } = useAccount();
   const { writeContract, data: hash, isPending, error, reset } = useWriteContract();
   const receipt = useWaitForTransactionReceipt({ hash, chainId: activeChain.id });
@@ -320,14 +427,14 @@ function ExecuteButton({ router, reason, onDone }: { router: `0x${string}` | und
       <NetworkGate>
         <Button
           className="w-full"
-          disabled={!!blocked || busy || !router}
+          disabled={!!blocked || busy || !router || !minOrryOut}
           aria-describedby="burn-exec-reason"
           onClick={() => {
-            if (!router) return;
+            if (!router || !minOrryOut) return;
             reset();
             playMechanicalTick();
-            // minOrryOut = 0: the contract enforces the 30-minute TWAP floor on-chain regardless.
-            writeContract({ address: router, abi: feeBurnRouterAbi, functionName: "executeBuybackAndBurn", args: [0n], chainId: activeChain.id });
+            // minOrryOut comes from the V4Quoter quote of the burn pool minus maxBurnSlippageBps (see BurnFloor).
+            writeContract({ address: router, abi: feeBurnRouterAbi, functionName: "executeBuybackAndBurn", args: [minOrryOut], chainId: activeChain.id });
           }}
         >
           {isPending ? "Confirm in wallet…" : receipt.isLoading ? "Executing…" : "Execute Buyback & Burn"}

@@ -9,7 +9,7 @@ import { BRAND } from "@/config/brand";
 import { activeChain, explorerAddress } from "@/config/chains";
 import { useApi } from "@/hooks/useApi";
 import { useNow } from "@/hooks/useNow";
-import { aggregatorV3Abi } from "@/lib/abi/chainlink";
+import { aggregatorV3Abi } from "@/lib/abis";
 import { orreryAddress } from "@/lib/contracts";
 import { formatDuration } from "@/lib/format/time";
 import { formatFixed } from "@/lib/format/wad";

@@ -92,8 +92,10 @@ export function PageHeader({ eyebrow, title, children }: { eyebrow: string; titl
   );
 }
 
-export function HealthValue({ hfWad }: { hfWad: bigint | null }) {
-  if (hfWad === null) return <span className="font-mono-num text-positive">∞</span>;
+/** null or type(uint256).max (contracts return max when there is no debt) render as ∞; undefined = unreadable (oracle revert). */
+export function HealthValue({ hfWad }: { hfWad: bigint | null | undefined }) {
+  if (hfWad === undefined) return <span className="font-mono-num text-muted" title="Oracle read reverted (stale or paused feed)">n/a</span>;
+  if (hfWad === null || hfWad === 2n ** 256n - 1n) return <span className="font-mono-num text-positive">∞</span>;
   const hundredths = Number(hfWad / 10n ** 16n);
   const tone = hundredths >= 150 ? "text-positive" : hundredths >= 110 ? "text-warning" : "text-negative";
   return <span className={cx("font-mono-num", tone)}>{(hundredths / 100).toFixed(2)}</span>;

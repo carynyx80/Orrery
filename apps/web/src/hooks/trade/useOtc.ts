@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
-import { orreryOtcAbi } from "@/lib/abis";
+import { orreryOTCAbi as orreryOtcAbi } from "@orrery/shared";
 import { orreryAddress } from "@/lib/contracts";
 import { API_URL } from "@/config/env";
 import { activeChain } from "@/config/chains";
@@ -94,11 +94,12 @@ export function useOtcDeals() {
         return unwrapList(await res.json()).map(fromApi);
       }
       const count = await client!.readContract({ address: otc!, abi: orreryOtcAbi, functionName: "dealCount" });
-      const start = count > MAX_DEALS ? count - MAX_DEALS : 0n;
+      // Deal ids are 1-indexed: valid ids are 1..dealCount.
+      const start = count > MAX_DEALS ? count - MAX_DEALS + 1n : 1n;
       const ids: bigint[] = [];
-      for (let i = start; i < count; i++) ids.push(i);
+      for (let i = start; i <= count; i++) ids.push(i);
       const res = await client!.multicall({ contracts: ids.map((id) => ({ address: otc!, abi: orreryOtcAbi, functionName: "getDeal" as const, args: [id] as const })), allowFailure: true });
-      return res.flatMap((r) => (r.status === "success" ? [r.result as unknown as OtcDeal] : [])).reverse();
+      return res.flatMap((r): OtcDeal[] => (r.status === "success" ? [r.result] : [])).reverse();
     },
   });
   return { ...q, source };
@@ -114,7 +115,10 @@ export function useOtcDeal(dealId: bigint | null) {
     retry: 1,
     queryFn: async (): Promise<OtcDeal | null> => {
       if (otc) {
-        const d = (await client!.readContract({ address: otc, abi: orreryOtcAbi, functionName: "getDeal", args: [dealId!] })) as unknown as OtcDeal;
+        // Ids are 1-indexed; getDeal reverts DealNotFound for 0 or > dealCount, so bound-check first.
+        const count = await client!.readContract({ address: otc, abi: orreryOtcAbi, functionName: "dealCount" });
+        if (dealId! === 0n || dealId! > count) return null;
+        const d: OtcDeal = await client!.readContract({ address: otc, abi: orreryOtcAbi, functionName: "getDeal", args: [dealId!] });
         return d.maker === ZERO ? null : d;
       }
       const res = await fetch(`${API_URL}/v1/otc/deals/${dealId!.toString()}`);

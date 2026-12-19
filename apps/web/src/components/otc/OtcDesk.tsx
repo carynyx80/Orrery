@@ -49,7 +49,7 @@ export function OtcDesk() {
   return (
     <div>
       <PageHeader eyebrow="Pro OTC block desk" title="OTC Desk">
-        <Button onClick={() => setWizard(true)} disabled={!orreryAddress("OrreryOTC")} title={orreryAddress("OrreryOTC") ? undefined : "OrreryOTC is not deployed yet"}>
+        <Button onClick={() => setWizard(true)} title={orreryAddress("OrreryOTC") ? undefined : "Compose and review a deal; escrow opens once OrreryOTC is deployed"}>
           Create deal
         </Button>
       </PageHeader>

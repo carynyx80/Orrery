@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useAccount, useReadContract } from "wagmi";
+import { useAccount } from "wagmi";
 import { USDG, PARAMS } from "@orrery/shared";
 import { Button, Card, ErrorState, NetworkGate, NotDeployed, Skeleton, Stat } from "@/components/ui";
 import { Segmented } from "@/components/trade/Tabs";
@@ -10,8 +10,7 @@ import { TxStatus } from "@/components/trade/TxStatus";
 import { useTxFlow } from "@/hooks/trade/useTxFlow";
 import { useVaultStats } from "@/hooks/trade/useCredit";
 import { useRbhBalances } from "@/hooks/trade/useRbhReads";
-import { orreryVaultAbi } from "@/lib/abis";
-import { activeChain } from "@/config/chains";
+import { orreryVaultAbi } from "@orrery/shared";
 import { formatFixed, formatUnitsFixed, formatBps, parseUnitsSafe } from "@/lib/format/wad";
 import { RateCurve, pctRay } from "./RateCurve";
 
@@ -25,28 +24,23 @@ export function EarnVault() {
   const [max, setMax] = useState(false);
   const raw = parseUnitsSafe(amount || "0", USDG.decimals);
   const usdgBal = bal.balances?.find((b) => b.token.address === USDG.address)?.raw;
-  const shares = useReadContract({
-    address: v.vault,
-    abi: orreryVaultAbi,
-    functionName: "convertToShares",
-    args: [raw ?? 0n],
-    chainId: activeChain.id,
-    query: { enabled: !!v.vault && mode === "withdraw" && !!raw && raw > 0n },
-  });
   const s = v.stats;
 
   let error: string | null = null;
   if (!raw || raw === 0n) error = "Enter an amount";
   else if (mode === "deposit" && usdgBal !== undefined && raw > usdgBal) error = "Insufficient USDG";
   else if (mode === "withdraw" && s && raw > s.userAssets) error = "Exceeds withdrawable";
-  else if (mode === "withdraw" && !max && shares.data === undefined) error = "Computing shares…";
 
   async function submit() {
     if (!v.vault || !address || !raw) return;
     const ok =
       mode === "deposit"
         ? await tx.run({ address: v.vault, abi: orreryVaultAbi, functionName: "deposit", args: [raw, address], label: "Deposit USDG" }, [{ token: USDG.address, spender: v.vault, amount: raw }])
-        : await tx.run({ address: v.vault, abi: orreryVaultAbi, functionName: "redeem", args: [max && s ? s.userShares : (shares.data ?? 0n), address, address], label: "Withdraw USDG" });
+        : max && s
+          ? // Max: redeem every orUSDG share (12 decimals) so no dust shares remain.
+            await tx.run({ address: v.vault, abi: orreryVaultAbi, functionName: "redeem", args: [s.userShares, address, address], label: "Withdraw all USDG" })
+          : // Partial: ERC-4626 withdraw burns exactly the shares needed for `raw` USDG.
+            await tx.run({ address: v.vault, abi: orreryVaultAbi, functionName: "withdraw", args: [raw, address, address], label: "Withdraw USDG" });
     if (ok) {
       setAmount("");
       setMax(false);
@@ -92,7 +86,7 @@ export function EarnVault() {
         )}
       </Card>
 
-      <div className="grid gap-5 lg:grid-cols-[1fr_380px]">
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
         <Card title="Kinked utilization rate model">
           <RateCurve currentUtilWad={s?.utilizationWad} />
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
