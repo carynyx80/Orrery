@@ -1,4 +1,8 @@
 import type { NextConfig } from "next";
+import path from "node:path";
+// Mirrors BRAND.apexDomain / BRAND.url in packages/shared/src/brand.ts (workspace TS cannot be imported here).
+const APEX_HOST = process.env.ORRERY_APEX_HOST || "orrery.fit";
+const CANONICAL_URL = process.env.ORRERY_CANONICAL_URL || "https://www.orrery.fit";
 
 const csp = [
   "default-src 'self'",
@@ -15,7 +19,20 @@ const csp = [
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  output: "standalone",
+  outputFileTracingRoot: path.join(process.cwd(), "../.."),
   transpilePackages: ["@orrery/shared"],
+  async redirects() {
+    // Apex orrery.fit -> canonical www.orrery.fit
+    return [
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: APEX_HOST }],
+        destination: `${CANONICAL_URL}/:path*`,
+        permanent: true,
+      },
+    ];
+  },
   async headers() {
     return [
       {
