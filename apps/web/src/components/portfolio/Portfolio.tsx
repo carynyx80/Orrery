@@ -83,7 +83,7 @@ function CreditSummary() {
       <div className="grid grid-cols-3 gap-4">
         <Stat label="Debt" value={`${formatUnitsFixed(p.debtUsdg, 6, 2)}`} sub="USDG" />
         <Stat label="Borrow power" value={`$${formatFixed(p.borrowPowerUsdWad, 18, 2)}`} />
-        <Stat label="Health" value={<HealthValue hfWad={p.totalDebtUsdWad === 0n ? null : p.healthFactorWad} />} />
+        <Stat label="Health" value={<HealthValue hfWad={p.debtUsdg === 0n ? null : p.healthFactorWad} />} />
       </div>
       <ul className="space-y-1 text-sm">
         {p.tokens.map((t, i) => {

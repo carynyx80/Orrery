@@ -10,7 +10,7 @@ import { AmountField, Row } from "@/components/trade/fields";
 import { TokenSelect } from "@/components/trade/TokenSelect";
 import { TxStatus } from "@/components/trade/TxStatus";
 import { useTxFlow } from "@/hooks/trade/useTxFlow";
-import { orreryFixedCreditAbi } from "@/lib/abis";
+import { orreryFixedCreditAbi } from "@orrery/shared";
 import { orreryAddress } from "@/lib/contracts";
 import { activeChain } from "@/config/chains";
 import { fixedInterest } from "@/lib/rbh/math";
@@ -20,41 +20,47 @@ import { shortAddress } from "@/lib/format/address";
 import type { Addr } from "@/lib/rbh/tokens";
 
 const MAX_ROWS = 100;
+/** OrreryFixedCredit.OrderStatus / LoanStatus enums. */
+const ORDER_OPEN = 1;
+const LOAN_ACTIVE = 1;
 
-interface Offer {
-  offerId: bigint;
-  creator: Addr;
-  isLenderOffer: boolean;
+/** FixedOffer / FixedRequest terms tuple: (principalUsdg, aprBps, durationSeconds, collateralToken, collateralAmountRaw, expiry). */
+interface Terms {
   principalUsdg: bigint;
   aprBps: number;
   durationSeconds: number;
   collateralToken: Addr;
   collateralAmountRaw: bigint;
   expiry: bigint;
-  active: boolean;
+}
+/** A lender offer (maker escrowed USDG) or a borrower request (maker escrowed collateral). */
+interface Order {
+  kind: "offer" | "request";
+  id: bigint;
+  maker: Addr;
+  status: number;
+  terms: Terms;
 }
 interface Loan {
   loanId: bigint;
   lender: Addr;
   borrower: Addr;
-  principalUsdg: bigint;
-  aprBps: number;
-  durationSeconds: number;
   collateralToken: Addr;
   collateralAmountRaw: bigint;
+  principalUsdg: bigint;
+  interestUsdg: bigint;
+  aprBps: number;
+  durationSeconds: number;
   maturity: bigint;
-  repaid: boolean;
-  defaulted: boolean;
+  status: number;
 }
 
+/** Most recent ids, newest first. OrreryFixedCredit ids are 1-indexed (1..count). */
 function idRange(count: bigint | undefined): bigint[] {
   if (!count || count === 0n) return [];
-  const start = count > BigInt(MAX_ROWS) ? count - BigInt(MAX_ROWS) : 0n;
+  const floor = count > BigInt(MAX_ROWS) ? count - BigInt(MAX_ROWS) + 1n : 1n;
   const out: bigint[] = [];
-  for (let i = count - 1n; i >= start; i--) {
-    out.push(i);
-    if (i === 0n) break;
-  }
+  for (let i = count; i >= floor; i--) out.push(i);
   return out;
 }
 
@@ -81,24 +87,64 @@ function FixedP2PLive({ fc }: { fc: Addr }) {
   const [createOpen, setCreateOpen] = useState(false);
   const base = { address: fc, abi: orreryFixedCreditAbi, chainId: activeChain.id } as const;
   const offerCount = useReadContract({ ...base, functionName: "offerCount", query: { refetchInterval: 20_000 } });
-  const loanCount = useReadContract({ ...base, functionName: "loanCount", query: { refetchInterval: 20_000 } });
+  const requestCount = useReadContract({ ...base, functionName: "requestCount", query: { refetchInterval: 20_000 } });
   const offerIds = idRange(offerCount.data);
-  const loanIds = idRange(loanCount.data);
+  const requestIds = idRange(requestCount.data);
   const offersQ = useReadContracts({ allowFailure: false, contracts: offerIds.map((id) => ({ ...base, functionName: "getOffer" as const, args: [id] as const })), query: { enabled: offerIds.length > 0 } });
-  const loansQ = useReadContracts({ allowFailure: false, contracts: loanIds.map((id) => ({ ...base, functionName: "getLoan" as const, args: [id] as const })), query: { enabled: loanIds.length > 0 } });
+  const requestsQ = useReadContracts({ allowFailure: false, contracts: requestIds.map((id) => ({ ...base, functionName: "getRequest" as const, args: [id] as const })), query: { enabled: requestIds.length > 0 } });
+  const mine = useReadContract({ ...base, functionName: "idsOf", args: address ? [address] : undefined, query: { enabled: !!address, refetchInterval: 20_000 } });
+  const myLoanIds = mine.data?.[2] ?? [];
+  const loansQ = useReadContracts({ allowFailure: false, contracts: myLoanIds.map((id) => ({ ...base, functionName: "getLoan" as const, args: [id] as const })), query: { enabled: myLoanIds.length > 0 } });
+  const credited = useReadContract({ ...base, functionName: "creditedUsdg", args: address ? [address] : undefined, query: { enabled: !!address, refetchInterval: 30_000 } });
   const now = BigInt(Math.floor(Date.now() / 1000));
 
-  const offers = useMemo(() => ((offersQ.data ?? []) as unknown as Offer[]).filter((o) => o.active && o.expiry > now), [offersQ.data, now]);
-  const shown = offers.filter((o) => (filter === "all" || (filter === "lend") === o.isLenderOffer) && (collFilter === "all" || o.collateralToken.toLowerCase() === collFilter));
-  const myLoans = ((loansQ.data ?? []) as unknown as Loan[]).filter((l) => address && (l.lender.toLowerCase() === address.toLowerCase() || l.borrower.toLowerCase() === address.toLowerCase()) && !l.repaid && !l.defaulted);
+  const orders = useMemo<Order[]>(() => {
+    const o: Order[] = (offersQ.data ?? []).map((x, i) => ({ kind: "offer", id: offerIds[i]!, maker: x.lender, status: x.status, terms: x.terms }));
+    const r: Order[] = (requestsQ.data ?? []).map((x, i) => ({ kind: "request", id: requestIds[i]!, maker: x.borrower, status: x.status, terms: x.terms }));
+    return [...o, ...r];
+    // ids derive from the counts; the multicall query key includes the ids, so data always matches them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offersQ.data, requestsQ.data, offerCount.data, requestCount.data]);
+  // Accept reverts with OrderExpired once block.timestamp > expiry.
+  const open = orders.filter((o) => o.status === ORDER_OPEN && o.terms.expiry >= now);
+  const shown = open.filter((o) => (filter === "all" || (filter === "lend") === (o.kind === "offer")) && (collFilter === "all" || o.terms.collateralToken.toLowerCase() === collFilter));
+  const myOpen = address ? open.filter((o) => o.maker.toLowerCase() === address.toLowerCase()) : [];
+  const myLoans: Loan[] = (loansQ.data ?? []).map((l, i) => ({ ...l, loanId: myLoanIds[i]! })).filter((l) => l.status === LOAN_ACTIVE);
 
-  function accept(o: Offer) {
-    // Accepting a lender offer = you borrow (escrow collateral). Accepting a borrower request = you lend (send USDG principal).
-    const approval = o.isLenderOffer ? { token: o.collateralToken, spender: fc, amount: o.collateralAmountRaw } : { token: USDG.address, spender: fc, amount: o.principalUsdg };
-    void tx.run({ address: fc, abi: orreryFixedCreditAbi, functionName: "acceptOffer", args: [o.offerId], label: `Accept offer #${o.offerId}` }, [approval]).then((ok) => ok && void offersQ.refetch());
+  function refetchAll() {
+    void offerCount.refetch();
+    void requestCount.refetch();
+    void offersQ.refetch();
+    void requestsQ.refetch();
+    void mine.refetch();
+    void loansQ.refetch();
+    void credited.refetch();
   }
 
-  const loading = offerCount.isLoading || offersQ.isLoading;
+  function accept(o: Order) {
+    if (o.kind === "offer") {
+      // Accepting a lender offer = you borrow: OrreryFixedCredit pulls your collateral and sends you the escrowed USDG.
+      void tx
+        .run({ address: fc, abi: orreryFixedCreditAbi, functionName: "acceptOffer", args: [o.id], label: `Borrow against offer #${o.id}` }, [{ token: o.terms.collateralToken, spender: fc, amount: o.terms.collateralAmountRaw }])
+        .then((ok) => ok && refetchAll());
+    } else {
+      // Accepting a borrower request = you lend: OrreryFixedCredit pulls the USDG principal from you to the borrower.
+      void tx
+        .run({ address: fc, abi: orreryFixedCreditAbi, functionName: "acceptRequest", args: [o.id], label: `Fund request #${o.id}` }, [{ token: USDG.address, spender: fc, amount: o.terms.principalUsdg }])
+        .then((ok) => ok && refetchAll());
+    }
+  }
+
+  function cancel(o: Order) {
+    const call =
+      o.kind === "offer"
+        ? tx.run({ address: fc, abi: orreryFixedCreditAbi, functionName: "cancelLenderOffer", args: [o.id], label: `Cancel offer #${o.id}` })
+        : tx.run({ address: fc, abi: orreryFixedCreditAbi, functionName: "cancelBorrowerRequest", args: [o.id], label: `Cancel request #${o.id}` });
+    void call.then((ok) => ok && refetchAll());
+  }
+
+  const loading = offerCount.isLoading || requestCount.isLoading || offersQ.isLoading || requestsQ.isLoading;
+  const loadError = offerCount.isError || requestCount.isError || offersQ.isError || requestsQ.isError;
   return (
     <div className="space-y-5">
       <Card
@@ -110,7 +156,7 @@ function FixedP2PLive({ fc }: { fc: Addr }) {
         }
       >
         <div className="mb-3 flex flex-wrap items-center gap-3">
-          <div className="w-80">
+          <div className="w-full max-w-80">
             <Segmented label="Offer type" size="sm" value={filter} onChange={setFilter} options={[{ id: "all", label: "All" }, { id: "lend", label: "Lender offers" }, { id: "borrow", label: "Borrower requests" }]} />
           </div>
           <label className="sr-only" htmlFor="coll-filter">
@@ -126,8 +172,8 @@ function FixedP2PLive({ fc }: { fc: Addr }) {
           </select>
         </div>
         <NetworkGate>
-          {offerCount.isError || offersQ.isError ? (
-            <ErrorState message="Could not read OrreryFixedCredit offers." onRetry={() => { void offerCount.refetch(); void offersQ.refetch(); }} />
+          {loadError ? (
+            <ErrorState message="Could not read OrreryFixedCredit offers." onRetry={refetchAll} />
           ) : loading ? (
             <Skeleton className="h-32 w-full" />
           ) : shown.length === 0 ? (
@@ -146,22 +192,20 @@ function FixedP2PLive({ fc }: { fc: Addr }) {
                 </thead>
                 <tbody>
                   {shown.map((o) => {
-                    const ct = tokenByAddress(o.collateralToken);
-                    const mine = address && o.creator.toLowerCase() === address.toLowerCase();
+                    const ct = tokenByAddress(o.terms.collateralToken);
+                    const isMine = !!address && o.maker.toLowerCase() === address.toLowerCase();
                     return (
-                      <tr key={o.offerId.toString()} className="border-t border-border">
-                        <td className="font-mono-num py-2">{o.offerId.toString()}</td>
-                        <td className={o.isLenderOffer ? "text-positive" : "text-accent-2"}>{o.isLenderOffer ? "Lend" : "Borrow"}</td>
-                        <td className="font-mono-num">{formatUnitsFixed(o.principalUsdg, 6, 2)} USDG</td>
-                        <td className="font-mono-num">{formatBps(o.aprBps)}</td>
-                        <td className="font-mono-num">{Math.round(o.durationSeconds / 86400)}d</td>
-                        <td className="font-mono-num">
-                          {ct ? `${formatUnitsFixed(o.collateralAmountRaw, ct.decimals, 4)} ${ct.symbol}` : shortAddress(o.collateralToken)}
-                        </td>
-                        <td className="font-mono-num text-muted">{formatDuration(Number(o.expiry - now))}</td>
+                      <tr key={`${o.kind}-${o.id}`} className="border-t border-border">
+                        <td className="font-mono-num py-2">{o.id.toString()}</td>
+                        <td className={o.kind === "offer" ? "text-positive" : "text-accent-2"}>{o.kind === "offer" ? "Lender offer" : "Borrower request"}</td>
+                        <td className="font-mono-num">{formatUnitsFixed(o.terms.principalUsdg, 6, 2)} USDG</td>
+                        <td className="font-mono-num">{formatBps(o.terms.aprBps)}</td>
+                        <td className="font-mono-num">{Math.round(o.terms.durationSeconds / 86400)}d</td>
+                        <td className="font-mono-num">{ct ? `${formatUnitsFixed(o.terms.collateralAmountRaw, ct.decimals, 4)} ${ct.symbol}` : shortAddress(o.terms.collateralToken)}</td>
+                        <td className="font-mono-num text-muted">{formatDuration(Number(o.terms.expiry - now))}</td>
                         <td className="text-right">
-                          <Button variant="secondary" className="min-h-[32px] px-3 text-xs" disabled={!address || !!mine || tx.busy} onClick={() => accept(o)}>
-                            {mine ? "Yours" : o.isLenderOffer ? "Borrow" : "Lend"}
+                          <Button variant="secondary" className="min-h-[32px] px-3 text-xs" disabled={!address || isMine || tx.busy} onClick={() => accept(o)}>
+                            {isMine ? "Yours" : o.kind === "offer" ? "Borrow" : "Lend"}
                           </Button>
                         </td>
                       </tr>
@@ -175,10 +219,41 @@ function FixedP2PLive({ fc }: { fc: Addr }) {
         <TxStatus state={tx.state} onDismiss={tx.reset} />
       </Card>
 
+      {address && (myOpen.length > 0 || (credited.data ?? 0n) > 0n) && (
+        <Card title="Your open offers & requests">
+          <div className="space-y-2">
+            {(credited.data ?? 0n) > 0n && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-positive/40 bg-positive/5 p-3 text-sm">
+                <span>
+                  {formatUnitsFixed(credited.data ?? 0n, 6, 2)} USDG of loan repayments is credited to you (the direct transfer to your address failed).
+                </span>
+                <Button disabled={tx.busy} onClick={() => void tx.run({ address: fc, abi: orreryFixedCreditAbi, functionName: "withdrawCredited", args: [address], label: "Withdraw credited USDG" }).then((ok) => ok && refetchAll())}>
+                  Withdraw
+                </Button>
+              </div>
+            )}
+            {myOpen.map((o) => {
+              const ct = tokenByAddress(o.terms.collateralToken);
+              return (
+                <div key={`mine-${o.kind}-${o.id}`} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-bg p-3 text-sm">
+                  <span>
+                    {o.kind === "offer" ? "Lender offer" : "Borrower request"} #{o.id.toString()} · {formatUnitsFixed(o.terms.principalUsdg, 6, 2)} USDG @ {formatBps(o.terms.aprBps)} ·{" "}
+                    {ct ? `${formatUnitsFixed(o.terms.collateralAmountRaw, ct.decimals, 4)} ${ct.symbol}` : shortAddress(o.terms.collateralToken)}
+                  </span>
+                  <Button variant="secondary" disabled={tx.busy} onClick={() => cancel(o)}>
+                    Cancel & refund {o.kind === "offer" ? "USDG" : (ct?.symbol ?? "collateral")}
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
       <Card title="Your active fixed-rate loans">
         {!address ? (
           <EmptyState title="Connect a wallet to see your loans" />
-        ) : loansQ.isLoading ? (
+        ) : mine.isLoading || loansQ.isLoading ? (
           <Skeleton className="h-20 w-full" />
         ) : myLoans.length === 0 ? (
           <EmptyState title="No active fixed-rate loans" />
@@ -186,7 +261,7 @@ function FixedP2PLive({ fc }: { fc: Addr }) {
           <div className="space-y-2">
             {myLoans.map((l) => {
               const isBorrower = l.borrower.toLowerCase() === address.toLowerCase();
-              const interest = fixedInterest(l.principalUsdg, l.aprBps, l.durationSeconds);
+              const owed = l.principalUsdg + l.interestUsdg;
               const left = Number(l.maturity - now);
               const claimable = !isBorrower && now > l.maturity + BigInt(PARAMS.fixedCredit.graceSeconds);
               const ct = tokenByAddress(l.collateralToken);
@@ -197,19 +272,16 @@ function FixedP2PLive({ fc }: { fc: Addr }) {
                       Loan #{l.loanId.toString()} · {isBorrower ? "Borrowing" : "Lending"} {formatUnitsFixed(l.principalUsdg, 6, 2)} USDG @ {formatBps(l.aprBps)}
                     </div>
                     <div className="font-mono-num text-xs text-muted">
-                      Collateral {ct ? `${formatUnitsFixed(l.collateralAmountRaw, ct.decimals, 4)} ${ct.symbol}` : shortAddress(l.collateralToken)} · Interest {formatUnitsFixed(interest, 6, 2)} USDG ·{" "}
+                      Collateral {ct ? `${formatUnitsFixed(l.collateralAmountRaw, ct.decimals, 4)} ${ct.symbol}` : shortAddress(l.collateralToken)} · Interest {formatUnitsFixed(l.interestUsdg, 6, 2)} USDG ·{" "}
                       <span className={cx(left < 86400 && "text-warning", left < 0 && "text-negative")}>{left > 0 ? `matures in ${formatDuration(left)}` : `matured ${formatDuration(-left)} ago`}</span>
                     </div>
                   </div>
                   {isBorrower ? (
-                    <Button
-                      disabled={tx.busy}
-                      onClick={() => void tx.run({ address: fc, abi: orreryFixedCreditAbi, functionName: "repayFixedLoan", args: [l.loanId], label: `Repay loan #${l.loanId}` }, [{ token: USDG.address, spender: fc, amount: l.principalUsdg + interest }]).then((ok) => ok && void loansQ.refetch())}
-                    >
-                      Repay {formatUnitsFixed(l.principalUsdg + interest, 6, 2)} USDG
+                    <Button disabled={tx.busy} onClick={() => void tx.run({ address: fc, abi: orreryFixedCreditAbi, functionName: "repayFixedLoan", args: [l.loanId], label: `Repay loan #${l.loanId}` }, [{ token: USDG.address, spender: fc, amount: owed }]).then((ok) => ok && refetchAll())}>
+                      Repay {formatUnitsFixed(owed, 6, 2)} USDG
                     </Button>
                   ) : (
-                    <Button variant="secondary" disabled={!claimable || tx.busy} onClick={() => void tx.run({ address: fc, abi: orreryFixedCreditAbi, functionName: "claimDefaultCollateral", args: [l.loanId], label: "Claim default collateral" }).then((ok) => ok && void loansQ.refetch())}>
+                    <Button variant="secondary" disabled={!claimable || tx.busy} onClick={() => void tx.run({ address: fc, abi: orreryFixedCreditAbi, functionName: "claimDefaultCollateral", args: [l.loanId], label: "Claim default collateral" }).then((ok) => ok && refetchAll())}>
                       {claimable ? "Claim collateral" : "Claimable after maturity + 24h"}
                     </Button>
                   )}
@@ -219,7 +291,7 @@ function FixedP2PLive({ fc }: { fc: Addr }) {
           </div>
         )}
       </Card>
-      <CreateOfferModal fc={fc} open={createOpen} onClose={() => setCreateOpen(false)} onCreated={() => void offerCount.refetch()} />
+      <CreateOfferModal fc={fc} open={createOpen} onClose={() => setCreateOpen(false)} onCreated={refetchAll} />
     </div>
   );
 }

@@ -12,7 +12,7 @@ import { TxStatus } from "@/components/trade/TxStatus";
 import { Badge, Button, NotDeployed, cx } from "@/components/ui";
 import { useTxFlow } from "@/hooks/trade/useTxFlow";
 import { useRbhBalances } from "@/hooks/trade/useRbhReads";
-import { orreryOtcAbi } from "@/lib/abis";
+import { orreryOTCAbi as orreryOtcAbi } from "@orrery/shared";
 import { orreryAddress } from "@/lib/contracts";
 import { formatFixed, formatUnitsFixed, parseUnitsSafe } from "@/lib/format/wad";
 import { rawToWad, WAD } from "@/lib/rbh/math";
@@ -53,7 +53,7 @@ export function CreateDealWizard({ open, onClose, onCreated }: { open: boolean; 
   const stepError = [
     sizeRaw === 0n ? "Enter a size" : sell.address === buy.address ? "Sell and buy tokens must differ" : sellBal !== undefined && sizeRaw > sellBal ? `Insufficient ${sell.symbol}` : null,
     priceWadIn === 0n ? "Enter a price" : totalBuy === 0n ? "Price too small" : minRaw === 0n || minRaw > sizeRaw ? "Min fill must be > 0 and ≤ size" : !(Number(expiryDays) > 0) ? "Set an expiry" : null,
-    !takerValid ? "Invalid taker address" : null,
+    !takerValid ? "Invalid taker address" : address && taker.toLowerCase() === address.toLowerCase() ? "Taker cannot be your own address" : null,
     null,
   ][step];
 
@@ -65,7 +65,8 @@ export function CreateDealWizard({ open, onClose, onCreated }: { open: boolean; 
         address: otc,
         abi: orreryOtcAbi,
         functionName: "createDeal",
-        args: [sell.address, sizeRaw, minRaw, buy.address, totalBuy, expiry, BigInt(cliffSec), BigInt(vestSec), (taker || zeroAddress) as Addr],
+        // OrreryOTC.createDeal(allowedTaker, sellToken, totalSellAmount, minFillAmount, buyToken, totalBuyAmount, expiry, cliffDuration, vestingDuration)
+        args: [(taker || zeroAddress) as Addr, sell.address, sizeRaw, minRaw, buy.address, totalBuy, expiry, BigInt(cliffSec), BigInt(vestSec)],
         label: "Create OTC deal",
       },
       [{ token: sell.address, spender: otc, amount: sizeRaw }],
@@ -80,10 +81,7 @@ export function CreateDealWizard({ open, onClose, onCreated }: { open: boolean; 
 
   return (
     <Modal open={open} onClose={onClose} title="Create OTC block deal" wide>
-      {!otc ? (
-        <NotDeployed contract="OrreryOTC" />
-      ) : (
-        <>
+      <>
           <ol className="mb-5 grid grid-cols-4 gap-2" aria-label="Wizard steps">
             {STEPS.map((s, i) => (
               <li key={s} aria-current={i === step ? "step" : undefined} className={cx("border-t-2 pt-2 text-xs", i <= step ? "border-accent text-fg" : "border-border text-muted")}>
@@ -176,6 +174,8 @@ export function CreateDealWizard({ open, onClose, onCreated }: { open: boolean; 
                     </Link>
                   </div>
                 </div>
+              ) : !otc ? (
+                <NotDeployed contract="OrreryOTC" />
               ) : (
                 <Button className="w-full" disabled={tx.busy || !address} onClick={() => void create()}>
                   {!address ? "Connect a wallet" : tx.busy ? "Working…" : `Approve & escrow ${sell.symbol}`}
@@ -195,8 +195,7 @@ export function CreateDealWizard({ open, onClose, onCreated }: { open: boolean; 
               </Button>
             )}
           </div>
-        </>
-      )}
+      </>
     </Modal>
   );
 }

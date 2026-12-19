@@ -82,7 +82,7 @@ function Terminal() {
     return (
       <div className="space-y-4" aria-busy="true">
         <Skeleton className="h-16 w-full" />
-        <div className="grid gap-4 xl:grid-cols-[1fr_300px_340px]">
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px_340px]">
           <Skeleton className="h-[520px] w-full" />
           <Skeleton className="h-[520px] w-full" />
           <Skeleton className="h-[520px] w-full" />

@@ -4,8 +4,8 @@ import { zeroAddress } from "viem";
 import { useReadContract, useReadContracts } from "wagmi";
 import { activeChain } from "@/config/chains";
 import { useApi } from "@/hooks/useApi";
-import { feeBurnRouterAbi } from "@/lib/abi/feeBurnRouter";
-import { orreryVaultAbi } from "@/lib/abi/vault";
+import { feeBurnRouterAbi } from "@orrery/shared";
+import { orreryVaultAbi } from "@orrery/shared";
 import { orreryAddress } from "@/lib/contracts";
 
 /** Shape of GET /v1/markets/overview (spec §9.4). Raw amounts are decimal strings. */

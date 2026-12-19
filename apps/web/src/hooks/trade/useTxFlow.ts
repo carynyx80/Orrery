@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from "react";
 import { useAccount, usePublicClient, useWriteContract } from "wagmi";
-import { BaseError, ContractFunctionRevertedError, maxUint256, type Abi } from "viem";
+import { BaseError, ContractFunctionRevertedError, maxUint256, type Abi, type ContractFunctionArgs, type ContractFunctionName } from "viem";
 import { erc20Abi, positionManagerAbi } from "@/lib/abis";
 import { activeChain } from "@/config/chains";
 import { playConfirmationChime, playMechanicalTick } from "@/lib/audio/orreryAudio";
@@ -25,7 +25,22 @@ export interface ApprovalNeed {
   unlimited?: boolean;
 }
 
-export interface WriteCall {
+type Mutability = "nonpayable" | "payable";
+
+/**
+ * A contract write, type-checked against the ABI: `functionName` must be a state-changing function of
+ * `abi` and `args` must match its exact input tuple (viem strict ABI typing).
+ */
+export interface WriteCall<TAbi extends Abi = Abi, TFn extends ContractFunctionName<TAbi, Mutability> = ContractFunctionName<TAbi, Mutability>> {
+  address: Addr;
+  abi: TAbi;
+  functionName: TFn;
+  args: ContractFunctionArgs<TAbi, Mutability, TFn>;
+  label: string;
+}
+
+/** Loosely-typed view used internally once a call has been checked at its construction site. */
+interface UntypedWriteCall {
   address: Addr;
   abi: Abi;
   functionName: string;
@@ -59,7 +74,10 @@ export function useTxFlow() {
   const [state, setState] = useState<TxState>({ phase: "idle" });
 
   const run = useCallback(
-    async (call: WriteCall, approvals: ApprovalNeed[] = [], nftApproval?: { nft: Addr; spender: Addr; tokenId: bigint }): Promise<false | { hash: `0x${string}`; result: unknown }> => {
+    async <const TAbi extends Abi, TFn extends ContractFunctionName<TAbi, Mutability>>(
+      typedCall: WriteCall<TAbi, TFn>,
+      approvals: ApprovalNeed[] = [], nftApproval?: { nft: Addr; spender: Addr; tokenId: bigint }): Promise<false | { hash: `0x${string}`; result: unknown }> => {
+      const call = typedCall as unknown as UntypedWriteCall;
       if (!address || !client) {
         setState({ phase: "error", error: "Connect a wallet first." });
         return false;

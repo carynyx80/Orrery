@@ -26,13 +26,13 @@ export function StockStatusTable() {
         <caption className="sr-only">Collateral assets with live oracle and corporate-action status</caption>
         <thead className="text-left text-[11px] uppercase tracking-wider text-muted">
           <tr>
-            <th className="py-2 font-medium">Asset</th>
-            <th className="py-2 text-right font-medium">Chainlink price</th>
-            <th className="py-2 text-right font-medium">Feed age</th>
-            <th className="py-2 text-right font-medium">uiMultiplier</th>
-            <th className="py-2 text-center font-medium">Issuer oracle</th>
-            <th className="py-2 text-right font-medium">LTV / Liq.</th>
-            <th className="py-2 text-right font-medium">Your effective units</th>
+            <th className="whitespace-nowrap px-2 py-2 font-medium">Asset</th>
+            <th className="whitespace-nowrap px-2 py-2 text-right font-medium">Chainlink price</th>
+            <th className="whitespace-nowrap px-2 py-2 text-right font-medium">Feed age</th>
+            <th className="whitespace-nowrap px-2 py-2 text-right font-medium">uiMultiplier</th>
+            <th className="whitespace-nowrap px-2 py-2 text-center font-medium">Issuer oracle</th>
+            <th className="whitespace-nowrap px-2 py-2 text-right font-medium">LTV / Liq.</th>
+            <th className="whitespace-nowrap px-2 py-2 text-right font-medium">Your effective units</th>
           </tr>
         </thead>
         <tbody>
@@ -43,23 +43,23 @@ export function StockStatusTable() {
             const b = bal.balances?.find((x) => x.token.address === t.address);
             return (
               <tr key={t.address} className="border-t border-border">
-                <td className="py-2.5">
+                <td className="py-2.5 pr-2">
                   <div className="flex items-center gap-2 font-semibold">
                     {t.symbol}
                     {!t.creditCollateral && <Badge tone="warning">Collateral disabled</Badge>}
                   </div>
                   <div className="text-xs text-muted">{t.name}</div>
                 </td>
-                <td className="font-mono-num text-right">{prices.isLoading ? <Skeleton className="ml-auto h-4 w-20" /> : p ? `$${formatFixed(p.priceWad, 18, 2)}` : <span className="text-muted">No verified feed</span>}</td>
-                <td className="font-mono-num text-right text-muted">{p ? formatDuration(now - p.updatedAt) : "—"}</td>
-                <td className="font-mono-num text-right">
+                <td className="font-mono-num whitespace-nowrap px-2 text-right">{prices.isLoading ? <Skeleton className="ml-auto h-4 w-20" /> : p ? `$${formatFixed(p.priceWad, 18, 2)}` : <span className="text-muted">No verified feed</span>}</td>
+                <td className="font-mono-num whitespace-nowrap px-2 text-right text-muted">{p ? formatDuration(now - p.updatedAt) : "—"}</td>
+                <td className="font-mono-num whitespace-nowrap px-2 text-right">
                   {!t.isStock ? <span className="text-muted">n/a</span> : status.isLoading ? <Skeleton className="ml-auto h-4 w-16" /> : s?.multWad != null ? formatFixed(s.multWad, 18, 6) : "—"}
                 </td>
-                <td className="text-center">
+                <td className="px-2 text-center">
                   {!t.isStock ? <span className="text-muted">n/a</span> : s?.oraclePaused == null ? "—" : s.oraclePaused ? <Badge tone="negative">Paused</Badge> : <Badge tone="positive">Live</Badge>}
                 </td>
-                <td className="font-mono-num text-right">{r ? `${formatBps(r.ltvBps, 0)} / ${formatBps(r.liqThresholdBps, 0)}` : "—"}</td>
-                <td className="font-mono-num text-right">{!address ? "—" : b ? formatUnitsFixed(effectiveWad(b.raw, t.decimals, b.multWad), 18, 4) : <Skeleton className="ml-auto h-4 w-16" />}</td>
+                <td className="font-mono-num whitespace-nowrap px-2 text-right">{r ? `${formatBps(r.ltvBps, 0)} / ${formatBps(r.liqThresholdBps, 0)}` : "—"}</td>
+                <td className="font-mono-num whitespace-nowrap px-2 text-right">{!address ? "—" : b ? formatUnitsFixed(effectiveWad(b.raw, t.decimals, b.multWad), 18, 4) : <Skeleton className="ml-auto h-4 w-16" />}</td>
               </tr>
             );
           })}

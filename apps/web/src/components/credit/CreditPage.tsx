@@ -46,11 +46,11 @@ export function CreditPage() {
                   <Stat label="Debt" value={`${formatUnitsFixed(pos.position.debtUsdg, 6, 2)} USDG`} />
                   <Stat label="Debt (USD)" value={`$${formatFixed(pos.position.totalDebtUsdWad, 18, 2)}`} />
                   <Stat label="Borrow power" value={`$${formatFixed(pos.position.borrowPowerUsdWad, 18, 2)}`} />
-                  <Stat label="Health factor" value={<HealthValue hfWad={pos.position.totalDebtUsdWad === 0n ? null : pos.position.healthFactorWad} />} />
+                  <Stat label="Health factor" value={<HealthValue hfWad={pos.position.debtUsdg === 0n ? null : pos.position.healthFactorWad} />} />
                 </div>
               </Card>
             )}
-            <div className="grid gap-5 xl:grid-cols-[1fr_400px]">
+            <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_400px]">
               <Card title="Collateral markets · live on chain 4663">
                 <StockStatusTable />
               </Card>

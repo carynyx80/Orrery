@@ -6,7 +6,7 @@ import { ConnectPrompt } from "@/components/trade/fields";
 import { TxStatus } from "@/components/trade/TxStatus";
 import { useMyVesting, type OtcVesting } from "@/hooks/trade/useOtc";
 import { useTxFlow } from "@/hooks/trade/useTxFlow";
-import { orreryOtcAbi } from "@/lib/abis";
+import { orreryOTCAbi as orreryOtcAbi } from "@orrery/shared";
 import { orreryAddress } from "@/lib/contracts";
 import { formatUnitsFixed } from "@/lib/format/wad";
 import { formatDuration } from "@/lib/format/time";
