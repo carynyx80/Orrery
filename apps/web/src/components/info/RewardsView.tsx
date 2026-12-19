@@ -102,7 +102,8 @@ export function RewardsView() {
             ))}
           </ul>
           <p className="mt-3 text-xs text-muted">
-            Epochs close every 7 days. A Merkle root of every wallet&apos;s points is published on-chain and each wallet claims its own allocation with a proof.
+            Epochs close every 7 days and points keep accruing for every wallet. Rewards distribution in {BRAND.ticker} will be announced after {BRAND.ticker} launches on Pons; no amounts
+            are promised.
           </p>
         </Card>
 
@@ -172,7 +173,7 @@ function ClaimRewards({ distributor, claimable, onClaimed }: { distributor: `0x$
           Claim {BRAND.ticker}
         </Button>
         <p id="claim-reason" className="mt-2 text-xs text-muted">
-          {BRAND.ticker} rewards claims open in Stage 3 when OrreryRewardsDistributor is deployed.
+          Points keep accruing. Rewards distribution in {BRAND.ticker} will be announced after {BRAND.ticker} launches on Pons.
         </p>
       </>
     );

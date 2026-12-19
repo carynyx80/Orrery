@@ -98,6 +98,17 @@ forge script script/DeployCore.s.sol --rpc-url $RBH_MAINNET_RPC_URL --resume --v
 
 ## 4. Stage 3 — DeployToken (mainnet)
 
+> **Current plan (2026-12-19): $ORRY launches on Pons, so DeployToken is NOT run.** Pons V2 tokens
+> (factory `0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e`) are fixed-supply 1B, 18-decimal ERC20s with a public
+> `burn(uint256)`, verified on-chain. After the Pons launch the timelock (company wallet proposes, executes 24 h later):
+> 1. `FeeBurnRouter.setOrryToken(<ORRY address>)`
+> 2. `FeeBurnRouter.setBuybackAdapter(<adapter>)` once the graduated pool is known (adapter implements
+>    `IOrryBuybackAdapter`; the router enforces min-out and the exact USDG pull itself), or `enableBurn(fee,
+>    tickSpacing, hooks)` if a USDG/$ORRY v4 pool exists.
+> Set `NEXT_PUBLIC_ORRY_TOKEN_ADDRESS` on the Railway web service so the site shows the token.
+> Rehearse core-only with `SMOKE_CORE_ONLY=1 forge script script/SmokeFork.s.sol ...`.
+> The section below is kept for reference.
+
 ```bash
 export ORRERY_DEPLOY_CONFIRM=4663
 export ORRY_INITIAL_PRICE_USDG=<decided launch price, e.g. 0.01>

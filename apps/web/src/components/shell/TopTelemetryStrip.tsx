@@ -6,16 +6,16 @@ import { GitHubIconLink } from "@/components/brand/GitHubLink";
 import { OrreryMark } from "@/components/brand/OrreryMark";
 import { Badge } from "@/components/ui";
 import { BRAND } from "@/config/brand";
-import { orreryAddress } from "@/lib/contracts";
+import { orryTokenAddress } from "@/lib/contracts";
 import { AudioToggle, BlockHeartbeat, ThemeToggle } from "./Controls";
 
 export function TokenStatus() {
-  const token = orreryAddress("OrreryToken");
+  const token = orryTokenAddress();
   if (!token) {
     return (
-      <Link href="/burns" className="rounded" title={`${BRAND.ticker} launches in Stage 3; no pool exists yet`}>
+      <Link href="/burns" className="rounded" title={`${BRAND.ticker} is launching on Pons, the Robinhood Chain token launchpad; burns activate after launch`}>
         <Badge tone="accent">
-          {BRAND.ticker} · Stage 3 Pre-Launch
+          {BRAND.ticker} · launching on Pons
         </Badge>
       </Link>
     );

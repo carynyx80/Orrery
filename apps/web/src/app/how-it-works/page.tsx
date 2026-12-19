@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { IconArrowRight, IconChevronDown } from "@/components/icons";
 import { OrreryIntro } from "@/components/intro/OrreryIntro";
-import { Flow, HealthScale, RateCurve, RiskTable, TokenomicsBar, VestingCurve, REVENUE_STREAMS } from "@/components/marketing/diagrams";
+import { Flow, HealthScale, RateCurve, RiskTable, TokenLaunchBlock, VestingCurve, REVENUE_STREAMS } from "@/components/marketing/diagrams";
 import { MarketingFooter } from "@/components/marketing/MarketingFooter";
 import { MarketingNav } from "@/components/marketing/MarketingNav";
 import { MarketingFrame } from "@/components/marketing/Section";
@@ -26,7 +26,7 @@ const STEPS = [
   { id: "earn", title: "Earn" },
   { id: "otc", title: "OTC Desk" },
   { id: "burn", title: "Buyback & burn" },
-  { id: "token", title: `${BRAND.ticker} tokenomics` },
+  { id: "token", title: `${BRAND.ticker} launch` },
   { id: "governance", title: "Governance & safety" },
   { id: "faq", title: "FAQ" },
 ] as const;
@@ -94,7 +94,7 @@ const FAQ: Array<{ q: string; a: ReactNode }> = [
   },
   {
     q: `Is ${BRAND.ticker} live?`,
-    a: `${BRAND.ticker} launches in Stage 3 together with its Uniswap v4 pool and the activation of executeBuybackAndBurn(). Until then the burn ledger shows honest zero values and the top bar shows a pre-launch badge.`,
+    a: `Not yet. ${BRAND.ticker} is launching on ${FACTS.launchpad}, the token launchpad on Robinhood Chain, as a fair launch with a fixed ${FACTS.totalSupply} supply. Burns activate once ${BRAND.ticker} graduates on ${FACTS.launchpad} and the timelock points FeeBurnRouter at the graduated pool. Until then the burn ledger shows honest zero values and the top bar shows a launching badge.`,
   },
   {
     q: "Can governance pause my withdrawals?",
@@ -339,7 +339,7 @@ export default function HowItWorksPage() {
                   { title: "Fee sources", sub: REVENUE_STREAMS.map((s) => `${s.name.split(" ")[0]} ${s.rate}`).join(" · ") },
                   { title: "FeeBurnRouter", sub: `Accrues USDG · threshold ${FACTS.burnThreshold}`, tone: "accent" },
                   { title: "Anyone executes", sub: `${FACTS.bounty} bounty to caller` },
-                  { title: `USDG → ${BRAND.ticker}`, sub: `Uniswap v4 · TWAP guard ${FACTS.burnSlippage}` },
+                  { title: `USDG → ${BRAND.ticker}`, sub: `Graduated ${FACTS.launchpad} pool · min-out floor` },
                   { title: "burn()", sub: "totalSupply decreases", tone: "accent" },
                 ]}
               />
@@ -362,14 +362,15 @@ export default function HowItWorksPage() {
             <Step
               n={8}
               id="token"
-              title={`${BRAND.ticker} tokenomics`}
+              title={`${BRAND.ticker} launch`}
               lede={
                 <>
-                  Fixed supply of <M>{FACTS.totalSupply}</M> {BRAND.tokenSymbol}, minted once. No mint function, no transfer tax, no blacklist. Supply only ever goes down, through burns.
+                  A {FACTS.launchpad} fair launch with a fixed supply of <M>{FACTS.totalSupply}</M> {BRAND.tokenSymbol}. No team allocation is minted by the protocol. Supply only ever goes
+                  down, through burns.
                 </>
               }
             >
-              <TokenomicsBar />
+              <TokenLaunchBlock />
             </Step>
 
             <Step

@@ -4,7 +4,9 @@ import { DEPLOYMENTS, FEEDS, HARD_DENIED, TOKENS, UNISWAP_V4, type OrreryContrac
 import { useId, useState, type KeyboardEvent } from "react";
 import { IconCheck, IconCopy, IconExternal } from "@/components/icons";
 import { Badge, cx } from "@/components/ui";
+import { BRAND } from "@/config/brand";
 import { ACTIVE_CHAIN_ID, activeChain, explorerAddress } from "@/config/chains";
+import { orreryAddress } from "@/lib/contracts";
 import { shortAddress } from "@/lib/format/address";
 
 const ORRERY_CONTRACTS: OrreryContractName[] = [
@@ -18,11 +20,13 @@ const ORRERY_CONTRACTS: OrreryContractName[] = [
   "OrreryFixedCredit",
   "OrrerySwapRouter",
   "OrreryOTC",
-  "OrreryToken",
-  "OrreryVesting",
-  "OrreryRewardsDistributor",
-  "OrreryLpLocker",
 ];
+
+/**
+ * Listed only once an address exists. $ORRY launches on Pons rather than through our deploy
+ * scripts, and the vesting / rewards / LP-locker contracts are not part of that launch.
+ */
+const OPTIONAL_CONTRACTS: OrreryContractName[] = ["OrreryToken", "OrreryRewardsDistributor", "OrreryVesting", "OrreryLpLocker"];
 
 const UNI_LABELS: Record<keyof typeof UNISWAP_V4, string> = {
   poolManager: "PoolManager",
@@ -95,6 +99,20 @@ function Rows({ rows }: { rows: Row[] }) {
 /** Verified Robinhood Chain address directory, straight from @orrery/shared + deployments JSON. */
 export function ContractDirectory() {
   const deployment = DEPLOYMENTS[ACTIVE_CHAIN_ID];
+  const orreryRows: Row[] = [
+    ...ORRERY_CONTRACTS.map((n): Row => {
+      const a = deployment?.contracts[n];
+      return { name: n, address: a, badge: a ? { tone: "positive", label: "Deployed" } : { tone: "neutral", label: "Pending" } };
+    }),
+    ...OPTIONAL_CONTRACTS.flatMap((n): Row[] => {
+      // orreryAddress also resolves OrreryToken from NEXT_PUBLIC_ORRY_TOKEN_ADDRESS.
+      const a = orreryAddress(n);
+      if (!a) return [];
+      return n === "OrreryToken"
+        ? [{ name: BRAND.ticker, detail: "Launched on Pons", address: a, badge: { tone: "positive", label: "Live" } }]
+        : [{ name: n, address: a, badge: { tone: "positive", label: "Deployed" } }];
+    }),
+  ];
   const tabs: Array<{ key: string; label: string; count: number; rows: Row[]; note: string }> = [
     {
       key: "tokens",
@@ -125,14 +143,11 @@ export function ContractDirectory() {
     {
       key: "orrery",
       label: "Orrery",
-      count: ORRERY_CONTRACTS.length,
+      count: orreryRows.length,
       note: deployment?.deployedAt
         ? `Written by the Foundry deploy script on ${deployment.deployedAt}.`
-        : "Addresses appear here automatically once the Foundry deploy script broadcasts. Nothing is deployed yet.",
-      rows: ORRERY_CONTRACTS.map((n) => {
-        const a = deployment?.contracts[n];
-        return { name: n, address: a, badge: a ? { tone: "positive", label: "Deployed" } : { tone: "neutral", label: "Pending" } };
-      }),
+        : `Addresses appear here automatically once the Foundry deploy script broadcasts. Nothing is deployed yet. ${BRAND.ticker} launches on Pons and is listed here once its address is set.`,
+      rows: orreryRows,
     },
     {
       key: "denied",

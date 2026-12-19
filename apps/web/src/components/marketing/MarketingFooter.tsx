@@ -47,7 +47,7 @@ export function MarketingFooter() {
               {shortAddress(COMPANY_WALLET, 6)} <IconExternal size={14} />
             </a>
             <p className="mt-2 text-xs leading-relaxed text-muted">
-              Default holder of the timelock proposer/executor, pause-guardian, team-vesting and builder-fee roles on {activeChain.name} until the Safe
+              Default holder of the timelock proposer/executor, pause-guardian and builder-fee roles on {activeChain.name} until the Safe
               multisig is configured at deploy time.
             </p>
           </div>

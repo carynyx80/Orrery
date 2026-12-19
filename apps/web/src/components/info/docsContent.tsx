@@ -42,7 +42,7 @@ export const DOCS: DocPage[] = [
         body: (
           <>
             <p>
-              The OwnerTimelock proposer/executor, the pause guardian, the team-vesting beneficiary, the LP-locker fee recipient and the Hyperliquid builder address all default to the{" "}
+              The OwnerTimelock proposer/executor, the pause guardian and the Hyperliquid builder address all default to the{" "}
               {BRAND.name} treasury wallet{" "}
               <a className="font-mono-num text-accent hover:underline" href={explorerAddress(COMPANY_WALLET)} target="_blank" rel="noreferrer noopener">
                 {shortAddress(COMPANY_WALLET, 6)}
@@ -107,8 +107,10 @@ export const DOCS: DocPage[] = [
               epochs and the verifiable leaderboard.
             </li>
             <li>
-              <strong className="text-fg">Stage 3 — {BRAND.ticker} and the burn engine.</strong> The fixed-supply token, vesting, rewards distributor, the {BRAND.ticker}/USDG Uniswap v4 pool with its
-              LP lock, and activation of the permissionless buyback-and-burn with the {FACTS.bounty} caller bounty.
+              <strong className="text-fg">Stage 3 — {BRAND.ticker} and the burn engine.</strong> {BRAND.ticker} launches on {FACTS.launchpad}, the token launchpad on Robinhood Chain, as a
+              fair launch: fixed {FACTS.totalSupply} supply, no team allocation minted by the protocol. Once {BRAND.ticker} graduates on {FACTS.launchpad}, the timelock binds the token and the
+              buyback route to FeeBurnRouter and the permissionless buyback-and-burn activates with the {FACTS.bounty} caller bounty. Points keep accruing throughout; rewards distribution in{" "}
+              {BRAND.ticker} will be announced after launch.
             </li>
           </ol>
         ),
@@ -221,7 +223,10 @@ export const DOCS: DocPage[] = [
         heading: "executeBuybackAndBurn(minOrryOut)",
         body: (
           <ol className="list-decimal space-y-2 pl-5 marker:text-accent">
-            <li>Requires burns to be enabled (Stage 3, once the {BRAND.ticker}/USDG pool is seeded).</li>
+            <li>
+              Requires burns to be enabled: after {BRAND.ticker} launches on {FACTS.launchpad}, the timelock calls <C>setOrryToken</C> and then sets the buyback route (<C>setBuybackAdapter</C> for
+              the graduated pool, or <C>enableBurn</C> for a {BRAND.ticker}/USDG Uniswap v4 pool).
+            </li>
             <li>
               Requires pending USDG ≥ <C>{FACTS.burnThreshold}</C> (bounded {FACTS.burnThresholdRange}) and at least <C>{FACTS.burnCooldown}</C> since the last burn (bounded {FACTS.burnCooldownRange}).
             </li>
@@ -230,7 +235,9 @@ export const DOCS: DocPage[] = [
               Pays the caller <C>{FACTS.bounty}</C> of the processed amount in USDG (hard cap {FACTS.bountyMax}).
             </li>
             <li>
-              Swaps the rest to {BRAND.ticker} on Uniswap v4, requiring output ≥ max(<C>minOrryOut</C>, 30-minute TWAP × (1 − {FACTS.burnSlippage})).
+              Buys {BRAND.ticker} with the rest, through the buyback adapter when one is set (the route to the graduated {FACTS.launchpad} pool), otherwise through the default {BRAND.ticker}/USDG
+              Uniswap v4 pool. Output must be ≥ max(<C>minOrryOut</C>, reference price × (1 − {FACTS.burnSlippage})) when a time-weighted price reference is configured; without one, the caller
+              must supply a non-zero <C>minOrryOut</C> and that is the floor.
             </li>
             <li>Burns the {BRAND.ticker}, reducing <C>totalSupply()</C>, and emits <C>BuybackAndBurnExecuted</C>.</li>
           </ol>
@@ -250,7 +257,7 @@ export const DOCS: DocPage[] = [
             {[
               ["Equity weekend and market-hours price gaps", `Conservative stock LTVs (${FACTS.stockLtvMin}–${FACTS.stockLtvMax}), weekend-calibrated staleness bounds, and a borrow freeze while an issuer's oraclePaused() is true.`],
               ["Uniswap v4 LP flash-loan valuation skew", "LP collateral is valued with a sqrtPriceX96 derived from the protocol oracle, never from the manipulable pool slot0."],
-              ["MEV sandwiching of executeBuybackAndBurn()", `30-minute TWAP slippage cap (${FACTS.burnSlippage}), ${FACTS.maxBurnPerCall} chunking, and a caller-supplied minimum output.`],
+              ["MEV sandwiching of executeBuybackAndBurn()", `A caller-supplied minimum output, a time-weighted reference floor (${FACTS.burnSlippage} slippage) when one is configured, and ${FACTS.maxBurnPerCall} chunking.`],
               ["ERC-4626 first-depositor inflation", `Virtual shares with a decimals offset of ${PARAMS.vault.decimalsOffset}.`],
               ["Impostor and empty-bridge token confusion", `An immutable isHardDenied() list of ${HARD_DENIED.length} addresses enforced in contracts, the indexer and the frontend selectors.`],
               ["Browser agent-key XSS exposure", "Hyperliquid enforces that agent keys cannot withdraw; keys are encrypted in session storage; strict Content-Security-Policy headers."],
@@ -291,7 +298,7 @@ export const DOCS: DocPage[] = [
               "Vault: total assets always cover total borrows; reserve factor never exceeds its hard cap.",
               "Credit: no position with health factor ≥ 1.00 can be liquidated, and no borrow can leave a health factor below 1.00.",
               "OTC: remaining amount + instant fills + vesting totals always equals the deal size; claimed never exceeds vested.",
-              `Token: total supply never exceeds ${FACTS.totalSupply} and never increases.`,
+              `Token: ${BRAND.ticker} is a fixed ${FACTS.totalSupply} supply ${FACTS.launchpad} launch with no mint function; the protocol can only reduce supply, by burning.`,
             ]}
           />
         ),

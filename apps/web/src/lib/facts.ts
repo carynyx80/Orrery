@@ -48,14 +48,7 @@ export const FACTS = {
   kink: `${wadToPct(PARAMS.vault.kinkUtilizationWad)}%`,
   rateAtKink: `${rayToPct(PARAMS.vault.baseRateRay + PARAMS.vault.slope1Ray)}%`,
   rateAtMax: `${rayToPct(PARAMS.vault.baseRateRay + PARAMS.vault.slope1Ray + PARAMS.vault.slope2Ray)}%`,
-  totalSupply: formatUnitsFixed(PARAMS.token.totalSupply, 18, 0),
-  lpPct: bpsPct(PARAMS.token.lpBps),
-  rewardsPct: bpsPct(PARAMS.token.rewardsBps),
-  teamPct: bpsPct(PARAMS.token.teamBps),
-  teamCliff: days(PARAMS.token.teamCliffSeconds),
-  teamVest: days(PARAMS.token.teamVestSeconds),
-  lpLock: days(PARAMS.token.lpLockMinSeconds),
+  totalSupply: formatUnitsFixed(PARAMS.token.totalSupply, PARAMS.token.decimals, 0),
+  launchpad: PARAMS.token.launchpad,
   tiers: PARAMS.referralTiers.map((t) => bpsPct(t.rebateBps)).join(" / "),
 } as const;
-
-export const tokenAllocation = (bps: number) => formatUnitsFixed((PARAMS.token.totalSupply * BigInt(bps)) / 10_000n, 18, 0);

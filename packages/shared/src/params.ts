@@ -25,11 +25,15 @@ export const PARAMS = {
   fixedCredit: { aprBpsMin: 100, aprBpsMax: 5000, durationMin: 7 * 86_400, durationMax: 365 * 86_400, graceSeconds: 86_400 },
   liquidation: { partialCloseBps: 5000, partialHfFloorWad: 900_000_000_000_000_000n, dustDebtUsdg: 100_000_000n },
   timelockDelaySeconds: 86_400,
+  /**
+   * $ORRY is a Pons V2 fair launch on Robinhood Chain (factory 0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e):
+   * fixed 1,000,000,000 supply, 18 decimals, public burn(uint256). The protocol mints no team allocation.
+   */
   token: {
-    totalSupply: 100_000_000n * 10n ** 18n,
-    lpBps: 7500, rewardsBps: 1500, teamBps: 1000,
-    teamCliffSeconds: 90 * 86_400, teamVestSeconds: 365 * 86_400,
-    lpLockMinSeconds: 365 * 86_400,
+    totalSupply: 1_000_000_000n * 10n ** 18n,
+    decimals: 18,
+    launchpad: "Pons",
+    ponsFactory: "0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e",
   },
   referralTiers: [
     { tier: 1, minVolumeUsd: 0, rebateBps: 1000 },

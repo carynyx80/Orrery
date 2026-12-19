@@ -2,7 +2,7 @@ import { COLLATERAL_RISK, PARAMS } from "@orrery/shared";
 import { Fragment, type ReactNode } from "react";
 import { cx } from "@/lib/cx";
 import { BRAND } from "@/config/brand";
-import { FACTS, tokenAllocation } from "@/lib/facts";
+import { FACTS } from "@/lib/facts";
 import { borrowRateRay, bpsPct, rayToPct, supplyRateRay } from "@/lib/rates";
 
 /* ---------------------------------------------------------------- Hero orrery */
@@ -147,8 +147,8 @@ export function FeeBurnFlow() {
             <dd className="font-mono-num text-fg">{FACTS.maxBurnPerCall}</dd>
           </div>
           <div>
-            <dt className="text-muted">TWAP guard</dt>
-            <dd className="font-mono-num text-fg">{FACTS.burnSlippage} max slip</dd>
+            <dt className="text-muted">Slippage floor</dt>
+            <dd className="font-mono-num text-fg">Min-out enforced</dd>
           </div>
         </dl>
       </div>
@@ -161,8 +161,8 @@ export function FeeBurnFlow() {
           </div>
         </li>
         <li className="rounded-lg border border-border bg-surface px-4 py-3">
-          <div className="text-sm font-medium text-fg">Buyback via Uniswap v4</div>
-          <div className="text-xs text-muted">USDG → {BRAND.ticker}, 30-minute TWAP slippage guard</div>
+          <div className="text-sm font-medium text-fg">Buyback from the graduated pool</div>
+          <div className="text-xs text-muted">USDG → {BRAND.ticker} once it graduates on {FACTS.launchpad}, with a minimum-output floor</div>
         </li>
         <li className="rounded-lg border border-accent/60 bg-accent/10 px-4 py-3">
           <div className="text-sm font-medium text-fg">Burned permanently</div>
@@ -287,39 +287,35 @@ export function VestingCurve() {
   );
 }
 
-/* ---------------------------------------------------------------- Tokenomics */
+/* ---------------------------------------------------------------- Token launch */
 
-const ALLOCATIONS = [
-  { label: "Uniswap v4 liquidity", bps: PARAMS.token.lpBps, detail: `LP NFT locked ≥ ${FACTS.lpLock}`, color: "var(--orrery-accent)" },
-  { label: "Rewards", bps: PARAMS.token.rewardsBps, detail: "Weekly points & referral epochs, capped per epoch", color: "var(--orrery-accent-2)" },
-  { label: "Team", bps: PARAMS.token.teamBps, detail: `Cliff of ${FACTS.teamCliff}, then ${FACTS.teamVest} linear vesting`, color: "var(--orrery-fg-muted)" },
+const LAUNCH_FACTS: Array<{ label: string; value: ReactNode; detail: string }> = [
+  { label: "Launch", value: `${FACTS.launchpad} fair launch`, detail: `Launched on ${FACTS.launchpad}, the token launchpad on Robinhood Chain. Everyone buys from the same public curve.` },
+  {
+    label: "Supply",
+    value: (
+      <>
+        {FACTS.totalSupply} <span className="text-sm text-muted">{BRAND.tokenSymbol}</span>
+      </>
+    ),
+    detail: "Fixed at launch, 18 decimals. No mint function. Supply only goes down, through burns.",
+  },
+  { label: "Team allocation", value: "None minted", detail: "The protocol mints no team, vesting or treasury allocation." },
+  { label: "Buyback-and-burn", value: "Graduated pool", detail: `Once ${BRAND.ticker} graduates on ${FACTS.launchpad}, protocol fees buy it back from the graduated pool and burn it.` },
 ];
 
-export function TokenomicsBar() {
+/** Honest summary of the $ORRY launch. Replaces the old allocation chart: there is no allocation split to chart. */
+export function TokenLaunchBlock() {
   return (
-    <div>
-      <div className="flex h-12 w-full overflow-hidden rounded-lg border border-border" role="img" aria-label={ALLOCATIONS.map((a) => `${a.label} ${bpsPct(a.bps)}`).join(", ")}>
-        {ALLOCATIONS.map((a) => (
-          <div key={a.label} style={{ width: `${a.bps / 100}%`, background: a.color }} className="flex items-center justify-start px-3">
-            <span className="font-mono-num text-xs font-semibold text-[var(--orrery-bg)]">{bpsPct(a.bps)}</span>
-          </div>
-        ))}
-      </div>
-      <ul className="mt-5 grid gap-3 sm:grid-cols-3">
-        {ALLOCATIONS.map((a) => (
-          <li key={a.label} className="rounded-lg border border-border bg-surface p-4">
-            <div className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-sm" style={{ background: a.color }} aria-hidden />
-              <span className="text-sm font-medium text-fg">{a.label}</span>
-            </div>
-            <div className="mt-2 font-mono-num text-lg text-fg">
-              {tokenAllocation(a.bps)} <span className="text-sm text-muted">{BRAND.tokenSymbol}</span>
-            </div>
-            <div className="mt-1 text-xs text-muted">{a.detail}</div>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <ul className="grid gap-3 sm:grid-cols-2">
+      {LAUNCH_FACTS.map((f) => (
+        <li key={f.label} className="rounded-lg border border-border bg-surface p-4">
+          <div className="text-xs uppercase tracking-wider text-muted">{f.label}</div>
+          <div className="mt-2 font-mono-num text-lg text-fg">{f.value}</div>
+          <div className="mt-1 text-xs leading-relaxed text-muted">{f.detail}</div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
