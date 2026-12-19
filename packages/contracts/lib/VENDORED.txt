@@ -1,0 +1,4 @@
+forge-std/ 429be6ed31a005436cf769b5919680a53d3cefac
+openzeppelin-contracts/ 69c8def5f222ff96f2b5beff05dfba996368aa79
+v4-core/ bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6
+v4-periphery/ 1e1d8e9a8cc18ff82c88754e02f7740e83f11b73

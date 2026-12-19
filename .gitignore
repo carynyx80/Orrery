@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.next/
+.turbo/
+out/
+cache/
+broadcast/*/31337/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+coverage/
+playwright-report/
+test-results/
