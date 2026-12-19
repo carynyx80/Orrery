@@ -13,3 +13,5 @@ broadcast/*/31337/
 coverage/
 playwright-report/
 test-results/
+.claude/worktrees/
+*.tsbuildinfo
